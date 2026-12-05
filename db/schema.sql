@@ -232,3 +232,16 @@ select id, 'client_t60', starts_at - interval '60 minutes', 'sent', client_remin
   from appointments
  where client_reminder_sent_at is not null
 on conflict (appointment_id, kind) do nothing;
+
+-- --- AI-администратор: запись из чата в эту БД ---
+-- source='ai' отличает запись, созданную агентом, от ручной и онлайн-формы:
+-- без этого «что сделал агент» не отделить в аналитике и в отчёте.
+-- external_ref — ключ идемпотентности из модуля (`ai-<uuid>`): повтор POST после
+-- таймаута возвращает существующую запись, а не создаёт вторую.
+alter table appointments add column if not exists external_ref text;
+create unique index if not exists appointments_external_ref_idx
+  on appointments (external_ref) where external_ref is not null;
+
+alter table appointments drop constraint if exists appointments_source_check;
+alter table appointments add constraint appointments_source_check
+  check (source in ('admin', 'online', 'dikidi', 'ai'));

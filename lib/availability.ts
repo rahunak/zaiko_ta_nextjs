@@ -326,6 +326,60 @@ export async function getAvailableDates(
   return dates;
 }
 
+/**
+ * Свободные слоты за диапазон дат [fromKey, toKey] одним проходом.
+ *
+ * Нужен AI-администратору: он спрашивает неделю сразу, а не по дню. Расчёт тот же,
+ * что у /book и createBooking — generateSlots + buffer_min + min_lead_hours, — поэтому
+ * «показанный слот» и «слот, который примет запись» не могут разойтись.
+ */
+export async function getSlotsInRange(
+  fromKey: string,
+  toKey: string,
+  durationMin: number,
+): Promise<Array<{ date: string; time: string }>> {
+  const def = await getDefaultSchedule();
+  const overrides = await getOverridesInRange(fromKey, toKey);
+  const settings = await getAppSettings();
+  const leadMinutes = settings.min_lead_hours * 60;
+
+  const rangeStart = toBelarusDate(fromKey, '00:00');
+  const rangeEnd = toBelarusDate(addDays(toKey, 1), '00:00');
+  let allAppointments: AppointmentRow[] = [];
+  if (rangeStart && rangeEnd) {
+    const { rows } = await query<AppointmentRow>(
+      `select starts_at, duration_min
+         from appointments
+        where cancelled_at is null
+          and starts_at >= $1 and starts_at < $2`,
+      [rangeStart, rangeEnd],
+    );
+    allAppointments = rows;
+  }
+
+  const result: Array<{ date: string; time: string }> = [];
+
+  for (let dateKey = fromKey; dateKey <= toKey; dateKey = addDays(dateKey, 1)) {
+    const window = computeWorkingWindow(def, overrides.get(dateKey) ?? null, dateKey);
+    if (!window) continue;
+
+    const dayAppointments = allAppointments.filter(
+      (a) => belarusDateKey(a.starts_at) === dateKey,
+    );
+    const slots = filterByLeadTime(
+      generateSlots(window, durationMin, dayAppointments, settings.buffer_min),
+      dateKey,
+      leadMinutes,
+    );
+
+    for (const time of slots) {
+      result.push({ date: dateKey, time });
+    }
+  }
+
+  return result;
+}
+
 export async function isSlotAvailable(
   dateKey: string,
   time: string,

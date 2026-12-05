@@ -1,0 +1,98 @@
+import { NextResponse } from 'next/server';
+import { guardAiAdmin, jsonError, jsonOk } from '@/lib/ai-admin/auth';
+import { parseBookingPayload } from '@/lib/ai-admin/validation';
+import { createBooking } from '@/lib/booking';
+import { query } from '@/lib/db';
+import { toBelarusDate } from '@/lib/dikidi/time';
+
+export const dynamic = 'force-dynamic';
+
+type AppointmentResponse = {
+  id: string;
+  starts_at: Date;
+  ends_at: Date;
+  service_name: string;
+  duration_min: number;
+};
+
+async function loadAppointment(id: number): Promise<AppointmentResponse | null> {
+  const { rows } = await query<AppointmentResponse>(
+    `select id, starts_at, ends_at, service_name, duration_min
+       from appointments
+      where id = $1`,
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * POST /api/ai-admin/bookings
+ *
+ * Создаёт запись тем же `createBooking`, что и /book: транзакция, advisory-lock на
+ * дату, буфер и min_lead_hours. `externalRef` — ключ идемпотентности: повтор после
+ * таймаута возвращает 200 с существующей записью, второй строки не появляется.
+ */
+export async function POST(request: Request): Promise<NextResponse> {
+  const guard = guardAiAdmin(request);
+  if (!guard.ok) return guard.response;
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonError(400, 'invalid_json');
+  }
+
+  const parsed = parseBookingPayload(body);
+  if (!parsed.ok) return jsonError(422, parsed.error);
+
+  const input = parsed.value;
+
+  const { rows } = await query<{ id: string; name: string; duration_min: number }>(
+    `select id, name, duration_min
+       from services
+      where name = $1 and is_active = true`,
+    [input.serviceName],
+  );
+  const service = rows[0];
+  if (!service) return jsonError(404, 'service_not_found');
+
+  const startsAt = toBelarusDate(input.date, input.time);
+  if (!startsAt) return jsonError(422, 'invalid_slot');
+
+  try {
+    const result = await createBooking({
+      clientName: input.clientName,
+      clientPhone: input.clientPhone,
+      comment: input.comment || 'Запись из AI-чата',
+      serviceIds: [Number(service.id)],
+      date: input.date,
+      time: input.time,
+      startsAt,
+      source: 'ai',
+      externalRef: input.externalRef,
+    });
+
+    if (!result.ok) {
+      return jsonError(result.reason === 'slot_unavailable' ? 409 : 422, result.reason);
+    }
+
+    const appointment = await loadAppointment(result.id);
+    if (!appointment) return jsonError(500, 'appointment_missing');
+
+    return jsonOk(
+      {
+        ok: true,
+        appointmentId: String(appointment.id),
+        startsAt: new Date(appointment.starts_at).toISOString(),
+        endsAt: new Date(appointment.ends_at).toISOString(),
+        serviceName: appointment.service_name,
+        durationMin: appointment.duration_min,
+      },
+      result.existing ? 200 : 201,
+    );
+  } catch {
+    // Текст ошибки БД наружу не отдаём: в нём бывают имена таблиц и параметры.
+    return jsonError(500, 'booking_failed');
+  }
+}

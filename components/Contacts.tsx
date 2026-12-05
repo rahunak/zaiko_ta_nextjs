@@ -11,10 +11,11 @@ interface ContactsProps {
   telegramUrl: string
   instagramUrl: string
   dikidiUrl: string
+  aiChatUrl: string
   scrollTo: (id: string) => void
 }
 
-export function Contacts({ phone, phoneDisplay, whatsappUrl, viberUrl, telegramUrl, instagramUrl, dikidiUrl, scrollTo }: ContactsProps) {
+export function Contacts({ phone, phoneDisplay, whatsappUrl, viberUrl, telegramUrl, instagramUrl, dikidiUrl, aiChatUrl, scrollTo }: ContactsProps) {
   // Виджет карты Яндекса весит ~2,3 МБ (стили тайлов, шрифты, воркеры) и грузится
   // отдельным документом с собственным React. Монтируем iframe только когда
   // секция «Контакты» подходит к вьюпорту: у посетителя без скролла до низа
@@ -93,6 +94,23 @@ export function Contacts({ phone, phoneDisplay, whatsappUrl, viberUrl, telegramU
                 <div className="text-sm" style={{ color: "#5A4E52" }}>Пн–Вс: 9:00 - 19:00<br /></div>
               </div>
             </div>
+
+            {/* AI-администратор: отвечает на вопросы и подбирает свободное время */}
+            <a
+              href={aiChatUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-4 p-5 rounded-2xl transition-all hover:opacity-90"
+              style={{ backgroundColor: "#fff", border: "1.5px solid #B8748A" }}
+            >
+              <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: "#B8748A" }}>
+                <svg className="w-5 h-5" style={{ color: "#fff" }} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.8 9.8 0 01-4-.8L3 20l1.3-3.9A7.6 7.6 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>
+              </div>
+              <div>
+                <div className="font-medium text-sm mb-0.5" style={{ color: "#1A1618" }}>Спросить AI-администратора</div>
+                <div className="text-sm" style={{ color: "#5A4E52" }}>Ответит про услуги и цены, подберёт свободное время — круглосуточно</div>
+              </div>
+            </a>
 
             {/* Social links */}
             <div className="flex flex-wrap gap-3">

@@ -23,6 +23,7 @@ const WHATSAPP_URL = "https://wa.me/375256827229"
 const VIBER_URL = "viber://chat?number=%2B375256827229"
 const TELEGRAM_URL = "https://t.me/Lapushka66"
 const INSTAGRAM_URL = "https://instagram.com/zaiko_ta"
+const AI_CHAT_URL = "https://chat.zaiko.by"
 
 /**
  * Интерактивная часть лендинга. Вынесена из app/page.tsx, чтобы страница
@@ -60,6 +61,7 @@ export default function HomeClient({ services }: { services: SiteService[] }) {
         telegramUrl={TELEGRAM_URL}
         instagramUrl={INSTAGRAM_URL}
         dikidiUrl={DIKIDI_URL}
+        aiChatUrl={AI_CHAT_URL}
         scrollTo={scrollTo}
       />
       <Footer

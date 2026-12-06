@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { DateField } from '@/components/AdminDateTime';
-import { query } from '@/lib/db';
 import AutoRefresh from '@/components/AutoRefresh';
 import { fetchDikidiSchedule } from '@/lib/dikidi/source';
 import { syncDikidiEntriesIfNeeded } from '@/lib/dikidi/sync';
@@ -14,6 +13,7 @@ import {
   todayBelarus,
 } from '@/lib/dikidi/time';
 import type { ScheduleEntry } from '@/lib/dikidi/types';
+import { loadLocalSchedule, type LocalScheduleRow } from '@/lib/schedule';
 import {
   cancelAppointment,
   cancelDikidiAppointment,
@@ -32,24 +32,9 @@ const ACTION_ERRORS: Record<string, string> = {
 
 type Range = 'day' | 'week';
 
-type LocalRow = {
-  id: string;
-  source: 'admin' | 'online' | 'ai';
-  client_name: string;
-  client_phone: string;
-  service_name: string;
-  starts_at: Date;
-  duration_min: number;
-  price: string;
-  comment: string;
-  sync_status: 'local' | 'synced' | 'failed';
-  sync_error: string | null;
-  dikidi_id: string | null;
-};
-
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
-function localEntries(rows: LocalRow[]): ScheduleEntry[] {
+function localEntries(rows: LocalScheduleRow[]): ScheduleEntry[] {
   return rows.map((row) => {
     const startsAt = new Date(row.starts_at);
     const endsAt = new Date(startsAt.getTime() + row.duration_min * 60_000);
@@ -154,18 +139,9 @@ export default async function SchedulePage({
   // Записи админки и журнал DIKIDI не зависят друг от друга — запрашиваем параллельно.
   // Напоминания отправляет тик (/api/cron/dispatch), а не рендер страницы:
   // скрытый побочный эффект при открытии расписания удивлял и дублировал cron.
-  const [dikidiResult, { rows: localRows }] = await Promise.all([
+  const [dikidiResult, localRows] = await Promise.all([
     fetchDikidiSchedule(from, to),
-    query<LocalRow>(
-      `select id, source, client_name, client_phone, service_name, starts_at,
-              duration_min, price, comment, sync_status, sync_error, dikidi_id
-         from appointments
-        where source in ('admin', 'online', 'ai')
-          and cancelled_at is null
-          and starts_at >= $1 and starts_at < $2
-        order by starts_at`,
-      [rangeStart!, rangeEnd!],
-    ),
+    loadLocalSchedule(rangeStart!, rangeEnd!),
   ]);
 
   // Зеркалим записи из DIKIDI в БД, чтобы они не терялись при отказе от DIKIDI

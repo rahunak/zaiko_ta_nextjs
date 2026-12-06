@@ -101,7 +101,7 @@ export default async function AdminBookingPage({
       `select id, client_name, client_phone, service_name, starts_at,
               duration_min, price, sync_status, sync_error
          from appointments
-        where source in ('admin', 'online')
+        where source in ('admin', 'online', 'ai')
           and cancelled_at is null
           and starts_at >= now() - interval '1 day'
         order by starts_at

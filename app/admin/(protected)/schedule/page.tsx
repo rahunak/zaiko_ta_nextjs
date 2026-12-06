@@ -34,7 +34,7 @@ type Range = 'day' | 'week';
 
 type LocalRow = {
   id: string;
-  source: 'admin' | 'online';
+  source: 'admin' | 'online' | 'ai';
   client_name: string;
   client_phone: string;
   service_name: string;
@@ -102,8 +102,9 @@ function sourceBadge(entry: ScheduleEntry) {
     return { label: 'DIKIDI', className: 'bg-gold-light text-gold' };
   }
 
-  // Онлайн-запись (/book) и запись, созданная мастером, — разные каналы.
-  const channel = entry.source === 'online' ? 'онлайн' : 'админка';
+  // Онлайн-запись (/book), AI-чат и запись, созданная мастером, — разные каналы.
+  const channel =
+    entry.source === 'online' ? 'онлайн' : entry.source === 'ai' ? 'AI-чат' : 'админка';
 
   if (entry.syncStatus === 'synced') {
     return { label: `${channel} · в DIKIDI`, className: 'bg-rose-light text-rose-dark' };
@@ -159,7 +160,7 @@ export default async function SchedulePage({
       `select id, source, client_name, client_phone, service_name, starts_at,
               duration_min, price, comment, sync_status, sync_error, dikidi_id
          from appointments
-        where source in ('admin', 'online')
+        where source in ('admin', 'online', 'ai')
           and cancelled_at is null
           and starts_at >= $1 and starts_at < $2
         order by starts_at`,

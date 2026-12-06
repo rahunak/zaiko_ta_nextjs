@@ -67,7 +67,7 @@ export default async function EditAppointmentPage({
       `select id, client_name, client_phone, service_id, service_name, starts_at,
               duration_min, price, comment, sync_status, sync_error, dikidi_id
          from appointments
-        where id = $1 and source in ('admin', 'online') and cancelled_at is null`,
+        where id = $1 and source in ('admin', 'online', 'ai') and cancelled_at is null`,
       [appointmentId],
     ),
     query<{ service_id: string | null }>(

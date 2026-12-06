@@ -290,7 +290,7 @@ export async function cancelAppointment(formData: FormData): Promise<void> {
   const { rows } = await query<StoredAppointment>(
     `select id, client_name, client_phone, service_id, starts_at, dikidi_id, sync_status
        from appointments
-      where id = $1 and source in ('admin', 'online') and cancelled_at is null`,
+      where id = $1 and source in ('admin', 'online', 'ai') and cancelled_at is null`,
     [id],
   );
 
@@ -609,7 +609,7 @@ export async function updateAppointment(formData: FormData): Promise<void> {
   const { rows: currentRows } = await query<StoredAppointment>(
     `select id, client_name, client_phone, service_id, starts_at, dikidi_id, sync_status
        from appointments
-      where id = $1 and source in ('admin', 'online') and cancelled_at is null`,
+      where id = $1 and source in ('admin', 'online', 'ai') and cancelled_at is null`,
     [id],
   );
 

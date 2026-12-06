@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { guardAiAdmin, jsonError, jsonOk } from '@/lib/ai-admin/auth';
-import { parseBookingPayload } from '@/lib/ai-admin/validation';
+import { guardBookingApi, jsonError, jsonOk } from '@/lib/booking-api/auth';
+import { parseBookingPayload } from '@/lib/booking-api/validation';
 import { createBooking } from '@/lib/booking';
 import { query } from '@/lib/db';
 import { toBelarusDate } from '@/lib/dikidi/time';
@@ -16,8 +16,10 @@ type AppointmentResponse = {
 };
 
 async function loadAppointment(id: number): Promise<AppointmentResponse | null> {
+  // `ends_at` в таблице нет: конец визита — это starts_at + duration_min.
   const { rows } = await query<AppointmentResponse>(
-    `select id, starts_at, ends_at, service_name, duration_min
+    `select id, starts_at, starts_at + make_interval(mins => duration_min) as ends_at,
+            service_name, duration_min
        from appointments
       where id = $1`,
     [id],
@@ -26,14 +28,14 @@ async function loadAppointment(id: number): Promise<AppointmentResponse | null> 
 }
 
 /**
- * POST /api/ai-admin/bookings
+ * POST /api/booking — создание записи внешним интегратором.
  *
  * Создаёт запись тем же `createBooking`, что и /book: транзакция, advisory-lock на
  * дату, буфер и min_lead_hours. `externalRef` — ключ идемпотентности: повтор после
  * таймаута возвращает 200 с существующей записью, второй строки не появляется.
  */
 export async function POST(request: Request): Promise<NextResponse> {
-  const guard = guardAiAdmin(request);
+  const guard = guardBookingApi(request);
   if (!guard.ok) return guard.response;
 
   let body: unknown;

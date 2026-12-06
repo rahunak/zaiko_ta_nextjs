@@ -18,8 +18,49 @@ describe('parseSlotsQuery', () => {
     }))).toEqual({
       ok: true,
       serviceName: 'Ламинирование ресниц',
+      durationMin: null,
       from: '2026-12-08',
       to: '2026-12-14',
+    });
+  });
+
+  it('принимает длительность без названия услуги', () => {
+    expect(parseSlotsQuery(new URLSearchParams({
+      durationMin: '60',
+      from: '2026-12-08',
+      to: '2026-12-09',
+    }))).toEqual({
+      ok: true,
+      serviceName: null,
+      durationMin: 60,
+      from: '2026-12-08',
+      to: '2026-12-09',
+    });
+  });
+
+  it('отклоняет нечисловую и запредельную длительность', () => {
+    const base = { from: '2026-12-08', to: '2026-12-09' };
+
+    for (const durationMin of ['abc', '15.5', '0', '10', '481', '', '-60']) {
+      expect(parseSlotsQuery(new URLSearchParams({ durationMin, ...base }))).toEqual({
+        ok: false,
+        error: 'invalid_service',
+      });
+    }
+  });
+
+  it('предпочитает услугу длительности', () => {
+    expect(parseSlotsQuery(new URLSearchParams({
+      serviceName: 'Ламинирование ресниц',
+      durationMin: '240',
+      from: '2026-12-08',
+      to: '2026-12-08',
+    }))).toEqual({
+      ok: true,
+      serviceName: 'Ламинирование ресниц',
+      durationMin: null,
+      from: '2026-12-08',
+      to: '2026-12-08',
     });
   });
 
@@ -45,8 +86,14 @@ describe('parseSlotsQuery', () => {
     }))).toEqual({ ok: false, error: 'invalid_date' });
   });
 
-  it('требует название услуги', () => {
+  it('требует услугу или длительность', () => {
     expect(parseSlotsQuery(new URLSearchParams({
+      from: '2026-12-08',
+      to: '2026-12-09',
+    }))).toEqual({ ok: false, error: 'invalid_service' });
+
+    expect(parseSlotsQuery(new URLSearchParams({
+      serviceName: 'x'.repeat(121),
       from: '2026-12-08',
       to: '2026-12-09',
     }))).toEqual({ ok: false, error: 'invalid_service_name' });

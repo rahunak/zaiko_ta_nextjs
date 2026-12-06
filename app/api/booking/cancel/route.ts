@@ -1,20 +1,20 @@
 import { NextResponse } from 'next/server';
-import { guardAiAdmin, jsonError, jsonOk } from '@/lib/ai-admin/auth';
-import { isExternalRef } from '@/lib/ai-admin/validation';
+import { guardBookingApi, jsonError, jsonOk } from '@/lib/booking-api/auth';
+import { isExternalRef } from '@/lib/booking-api/validation';
 import { query } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * POST /api/ai-admin/bookings/cancel — мягкая отмена записи, созданной агентом.
+ * POST /api/booking/cancel — мягкая отмена записи, созданной внешним интегратором.
  *
  * Идемпотентно: повторный вызов для уже отменённой записи отвечает 200. Строка
  * остаётся в `appointments` с `cancelled_at` — история и аналитика не теряются.
- * DIKIDI не трогаем: записи из AI-чата синхронизируются только при включённом
+ * DIKIDI не трогаем: внешние записи синхронизируются только при включённом
  * `app_settings.book_sync_dikidi`, и тогда отмену делает мастер в кабинете.
  */
 export async function POST(request: Request): Promise<NextResponse> {
-  const guard = guardAiAdmin(request);
+  const guard = guardBookingApi(request);
   if (!guard.ok) return guard.response;
 
   let body: unknown;

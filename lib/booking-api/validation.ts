@@ -35,17 +35,36 @@ export function daysBetween(from: string, to: string): number | null {
   return Math.round(diff / 86_400_000);
 }
 
+/** Длительность без названия услуги: чат может спросить слоты до выбора услуги. */
+export const MIN_SLOT_MINUTES = 15;
+export const MAX_SLOT_MINUTES = 480;
+
 export type SlotsQuery =
-  | { ok: true; serviceName: string; from: string; to: string }
+  | { ok: true; serviceName: string; durationMin: null; from: string; to: string }
+  | { ok: true; serviceName: null; durationMin: number; from: string; to: string }
   | { ok: false; error: string };
+
+function parseDurationMin(raw: string | null): number | null {
+  if (!raw) return null;
+  const value = Number(raw);
+  if (!Number.isInteger(value)) return null;
+  if (value < MIN_SLOT_MINUTES || value > MAX_SLOT_MINUTES) return null;
+  return value;
+}
 
 export function parseSlotsQuery(params: URLSearchParams): SlotsQuery {
   const serviceName = (params.get('serviceName') ?? '').trim();
   const from = (params.get('from') ?? '').trim();
   const to = (params.get('to') ?? '').trim();
 
-  if (!serviceName || serviceName.length > 120) {
+  // Услуга важнее длительности: её длительность берётся с сайта, а не из модуля.
+  if (serviceName.length > 120) {
     return { ok: false, error: 'invalid_service_name' };
+  }
+
+  const durationMin = serviceName ? null : parseDurationMin(params.get('durationMin'));
+  if (!serviceName && durationMin === null) {
+    return { ok: false, error: 'invalid_service' };
   }
   if (!isDateKey(from) || !isDateKey(to)) {
     return { ok: false, error: 'invalid_date' };
@@ -59,7 +78,9 @@ export function parseSlotsQuery(params: URLSearchParams): SlotsQuery {
     return { ok: false, error: 'range_too_long' };
   }
 
-  return { ok: true, serviceName, from, to };
+  return serviceName
+    ? { ok: true, serviceName, durationMin: null, from, to }
+    : { ok: true, serviceName: null, durationMin: durationMin as number, from, to };
 }
 
 /** Цифры телефона; 10–15 — рабочий диапазон для BY и соседних стран. */

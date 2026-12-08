@@ -25,6 +25,11 @@ type ChatMessage = {
 
 /** Два вызова на один тик (прокси + модуль) — интервал вдвое больше, чем на chat.zaiko.by. */
 const POLL_INTERVAL_MS = 2_500;
+/**
+ * Сколько ждём ответа, прежде чем убрать индикатор. Диалог, переданный мастеру, бот
+ * молчит по правилам, и вечный спиннер выглядел бы как зависший чат.
+ */
+const REPLY_TIMEOUT_MS = 30_000;
 const HISTORY_PAGE_SIZE = 20;
 export const OPEN_EVENT = 'ai-chat:open';
 
@@ -92,6 +97,9 @@ export default function AiChat() {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  /** Между отправкой и ответом показываем, что сообщение обрабатывается. */
+  const [awaitingReply, setAwaitingReply] = useState(false);
+  const awaitingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [botEnabled, setBotEnabled] = useState(true);
   /** Старт грузится один раз на визит: повторное открытие не плодит таймеры и курсоры. */
   const started = useRef(false);
@@ -99,6 +107,34 @@ export default function AiChat() {
   /** Самый старый серверный ряд страницы: от него шагаем назад, дубликаты не мешают. */
   const historyCursor = useRef<string | null>(null);
   const messagesBox = useRef<HTMLDivElement | null>(null);
+
+  const stopWaiting = useCallback(() => {
+    if (awaitingTimer.current) {
+      clearTimeout(awaitingTimer.current);
+      awaitingTimer.current = null;
+    }
+    setAwaitingReply(false);
+  }, []);
+
+  const startWaiting = useCallback(() => {
+    if (awaitingTimer.current) {
+      clearTimeout(awaitingTimer.current);
+    }
+    setAwaitingReply(true);
+    awaitingTimer.current = setTimeout(() => {
+      awaitingTimer.current = null;
+      setAwaitingReply(false);
+    }, REPLY_TIMEOUT_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (awaitingTimer.current) {
+        clearTimeout(awaitingTimer.current);
+      }
+    },
+    [],
+  );
 
   const mergeMessages = useCallback((incoming: ChatMessage[]) => {
     if (incoming.length === 0) {
@@ -120,12 +156,17 @@ export default function AiChat() {
     (incoming: ChatMessage[]) => {
       mergeMessages(incoming);
 
+      // Ответ бота или мастера пришёл — ждать больше нечего.
+      if (incoming.some((message) => message.direction === 'out')) {
+        stopWaiting();
+      }
+
       const newest = incoming[incoming.length - 1];
       if (newest) {
         lastCursor.current = newest.createdAt;
       }
     },
-    [mergeMessages],
+    [mergeMessages, stopWaiting],
   );
 
   const loadStart = useCallback(async () => {
@@ -183,7 +224,7 @@ export default function AiChat() {
     if (box) {
       box.scrollTop = box.scrollHeight;
     }
-  }, [messages.length, open]);
+  }, [messages.length, awaitingReply, open]);
 
   /**
    * Открытие и первая загрузка — из обработчиков событий, а не из эффекта: так состояние
@@ -288,6 +329,7 @@ export default function AiChat() {
 
     setSending(true);
     setError(null);
+    startWaiting();
 
     try {
       const response = await fetch('/api/web/chat', {
@@ -298,10 +340,12 @@ export default function AiChat() {
 
       if (response.status === 429) {
         setError('Слишком много сообщений. Подождите пару минут.');
+        stopWaiting();
         return;
       }
       if (!response.ok) {
         setError('Не получилось отправить. Попробуйте ещё раз.');
+        stopWaiting();
         return;
       }
 
@@ -326,6 +370,7 @@ export default function AiChat() {
       await poll();
     } catch {
       setError('Нет связи с сервером. Проверьте интернет.');
+      stopWaiting();
     } finally {
       setSending(false);
     }
@@ -414,6 +459,18 @@ export default function AiChat() {
         {messages.map((message) => (
           <MessageBubble key={message.id} message={message} />
         ))}
+
+        {awaitingReply ? (
+          <div
+            className="mr-6 flex w-fit items-center gap-2 rounded-2xl rounded-bl-sm bg-rose-light px-3 py-2"
+            role="status"
+            aria-live="polite"
+            data-testid="chat-awaiting-reply"
+          >
+            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-rose-dark/30 border-t-rose-dark" />
+            <span className="text-xs text-charcoal/70">Обрабатываю сообщение…</span>
+          </div>
+        ) : null}
       </div>
 
       {error ? (
@@ -444,6 +501,13 @@ export default function AiChat() {
         <textarea
           value={text}
           onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            // Ctrl+Enter (Cmd+Enter на Mac) отправляет, Enter остаётся переносом строки.
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              void send();
+            }
+          }}
           rows={2}
           maxLength={2000}
           placeholder="Ваш вопрос…"

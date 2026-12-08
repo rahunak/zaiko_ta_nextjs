@@ -4,6 +4,7 @@ import YandexMetrika from "@/components/YandexMetrika";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
 import PhoneClickTracker from "@/components/PhoneClickTracker";
 import ConversionTracker from "@/components/ConversionTracker";
+import AiChat from "@/components/AiChat";
 import "./globals.css";
 
 const inter = Inter({
@@ -90,6 +91,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
         {/* Конверсии: WhatsApp/Viber/Telegram/DIKIDI/Instagram → GA4 */}
         {isProduction && <ConversionTracker />}
+
+        {/* AI-администратор: чат поверх страницы, запросы идут в свой /api/web/chat */}
+        <AiChat />
       </body>
     </html>
   );

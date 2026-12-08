@@ -1,0 +1,463 @@
+'use client';
+
+/**
+ * AI-чат на сайте (режим B, спека 2026-12-08).
+ *
+ * Порт `JTBD_llm_module/apps/web/app/chat-widget.tsx`: тот же контракт и та же логика
+ * (чистое поле на каждый визит, история порциями, метки времени), но палитра сайта и
+ * запросы в свой `/api/web/chat`, который проксирует их в модуль.
+ *
+ * Отличия от оригинала — только те, что нужны на лендинге:
+ * - поллинг раз в 2.5 с и только при видимой вкладке: режим B считает инвокации дважды
+ *   (прокси + модуль), а оставленная на ночь вкладка иначе съедает лимит;
+ * - открытие по событию `ai-chat:open` из блока «Контакты» — на мобиле плавающий пузырь
+ *   конкурировал бы с кнопкой «Записаться онлайн».
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+type ChatMessage = {
+  id: string;
+  direction: 'in' | 'out';
+  body: string;
+  createdAt: string;
+};
+
+/** Два вызова на один тик (прокси + модуль) — интервал вдвое больше, чем на chat.zaiko.by. */
+const POLL_INTERVAL_MS = 2_500;
+const HISTORY_PAGE_SIZE = 20;
+export const OPEN_EVENT = 'ai-chat:open';
+
+const CHAT_NOTICE =
+  'Отвечает ИИ-администратор. Сообщения обрабатываются, чтобы ответить на ваш вопрос.';
+
+const BOT_DISABLED_NOTICE =
+  'Бот отключён, но вы можете оставить сообщение, мастер обязательно увидит его.';
+
+function formatMessageTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+
+  return new Intl.DateTimeFormat('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function MessageBubble({ message }: { message: ChatMessage }) {
+  const fromBot = message.direction === 'out';
+
+  return (
+    <div
+      className={
+        fromBot
+          ? 'mr-6 rounded-2xl rounded-bl-sm bg-rose-light px-3 py-2'
+          : 'ml-6 rounded-2xl rounded-br-sm bg-rose px-3 py-2'
+      }
+    >
+      <p
+        className={`text-sm leading-relaxed break-words whitespace-pre-wrap ${
+          fromBot ? 'text-charcoal' : 'text-white'
+        }`}
+      >
+        {message.body}
+      </p>
+      <p
+        className={`mt-1 text-right text-[10px] leading-none ${
+          fromBot ? 'text-rose-dark/60' : 'text-white/75'
+        }`}
+      >
+        <time dateTime={message.createdAt}>{formatMessageTime(message.createdAt)}</time>
+      </p>
+    </div>
+  );
+}
+
+export default function AiChat() {
+  const [open, setOpen] = useState(false);
+  /** Только сообщения этого визита: поле открывается чистым. */
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  /** Прошлый диалог, старые сверху, грузится кнопкой над ним. */
+  const [history, setHistory] = useState<ChatMessage[]>([]);
+  const [greeting, setGreeting] = useState<string | null>(null);
+  const [hasHistory, setHasHistory] = useState(false);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [botEnabled, setBotEnabled] = useState(true);
+  /** Старт грузится один раз на визит: повторное открытие не плодит таймеры и курсоры. */
+  const started = useRef(false);
+  const lastCursor = useRef<string | null>(null);
+  /** Самый старый серверный ряд страницы: от него шагаем назад, дубликаты не мешают. */
+  const historyCursor = useRef<string | null>(null);
+  const messagesBox = useRef<HTMLDivElement | null>(null);
+
+  const mergeMessages = useCallback((incoming: ChatMessage[]) => {
+    if (incoming.length === 0) {
+      return;
+    }
+
+    setMessages((current) => {
+      const seen = new Set(current.map((message) => message.id));
+      const fresh = incoming.filter((message) => !seen.has(message.id));
+      return fresh.length === 0 ? current : [...current, ...fresh];
+    });
+  }, []);
+
+  /**
+   * Курсор двигают только серверные метки: у оптимистичного эха часы браузера, и такой
+   * курсор пропустил бы строки, записанные пока часы расходятся.
+   */
+  const applyIncoming = useCallback(
+    (incoming: ChatMessage[]) => {
+      mergeMessages(incoming);
+
+      const newest = incoming[incoming.length - 1];
+      if (newest) {
+        lastCursor.current = newest.createdAt;
+      }
+    },
+    [mergeMessages],
+  );
+
+  const loadStart = useCallback(async () => {
+    const response = await fetch('/api/web/chat', { cache: 'no-store' });
+    if (!response.ok) {
+      return;
+    }
+
+    const payload = (await response.json()) as {
+      greeting?: string | null;
+      cursor?: string;
+      has_history?: boolean;
+      bot_enabled?: boolean;
+    };
+
+    if (typeof payload.greeting === 'string') {
+      setGreeting(payload.greeting);
+    }
+    if (typeof payload.cursor === 'string') {
+      lastCursor.current = payload.cursor;
+    }
+    if (typeof payload.has_history === 'boolean') {
+      setHasHistory(payload.has_history);
+    }
+    if (typeof payload.bot_enabled === 'boolean') {
+      setBotEnabled(payload.bot_enabled);
+    }
+  }, []);
+
+  const poll = useCallback(async () => {
+    const cursor = lastCursor.current;
+    if (!cursor) {
+      return;
+    }
+
+    const response = await fetch(`/api/web/chat?after=${encodeURIComponent(cursor)}`, {
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      return;
+    }
+
+    const payload = (await response.json()) as { messages?: ChatMessage[]; bot_enabled?: boolean };
+    applyIncoming(payload.messages ?? []);
+
+    if (typeof payload.bot_enabled === 'boolean') {
+      setBotEnabled(payload.bot_enabled);
+    }
+  }, [applyIncoming]);
+
+  // Ответ мастера приходит поллингом: без прокрутки он оказывается ниже сгиба, и клиентка
+  // продолжает ждать ответа, которого не видит. Загруженная история вьюпорт не двигает.
+  useEffect(() => {
+    const box = messagesBox.current;
+    if (box) {
+      box.scrollTop = box.scrollHeight;
+    }
+  }, [messages.length, open]);
+
+  /**
+   * Открытие и первая загрузка — из обработчиков событий, а не из эффекта: так состояние
+   * меняется по действию пользователя, и линтер React Compiler не ругается на каскадные
+   * рендеры. Эффект ниже остаётся только на подписку — таймер и видимость вкладки.
+   */
+  const start = useCallback(async () => {
+    if (started.current) {
+      return;
+    }
+    started.current = true;
+
+    await loadStart();
+    await poll();
+  }, [loadStart, poll]);
+
+  const openChat = useCallback(() => {
+    setOpen(true);
+    void start();
+  }, [start]);
+
+  useEffect(() => {
+    window.addEventListener(OPEN_EVENT, openChat);
+    return () => window.removeEventListener(OPEN_EVENT, openChat);
+  }, [openChat]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    // Скрытая вкладка не опрашивает сервер: иначе оставленный на ночь чат жжёт лимит.
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void poll();
+      }
+    }, POLL_INTERVAL_MS);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void poll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [open, poll]);
+
+  const loadHistory = useCallback(async () => {
+    if (loadingHistory) {
+      return;
+    }
+
+    setLoadingHistory(true);
+    try {
+      const params = new URLSearchParams({
+        history: '1',
+        limit: String(HISTORY_PAGE_SIZE),
+      });
+      const oldest = historyCursor.current;
+      if (oldest) {
+        params.set('before', oldest);
+      }
+
+      const response = await fetch(`/api/web/chat?${params.toString()}`, { cache: 'no-store' });
+      if (!response.ok) {
+        return;
+      }
+
+      const payload = (await response.json()) as { messages?: ChatMessage[]; has_more?: boolean };
+      const incoming = payload.messages ?? [];
+
+      const pageOldest = incoming[0];
+      if (pageOldest) {
+        historyCursor.current = pageOldest.createdAt;
+      }
+
+      // Первая страница — самый новый кусок диалога и пересекается с сообщениями визита;
+      // точное слияние дают только id.
+      setHistory((current) => {
+        const seen = new Set([...current, ...messages].map((message) => message.id));
+        const fresh = incoming.filter((message) => !seen.has(message.id));
+        return fresh.length === 0 ? current : [...fresh, ...current];
+      });
+      setHistoryHasMore(Boolean(payload.has_more));
+      setHistoryLoaded(true);
+    } catch {
+      setError('Не получилось загрузить прошлый диалог. Попробуйте ещё раз.');
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, [loadingHistory, messages]);
+
+  async function send(valueOverride?: string): Promise<void> {
+    const value = (valueOverride ?? text).trim();
+    if (!value || sending) {
+      return;
+    }
+
+    setSending(true);
+    setError(null);
+
+    try {
+      const response = await fetch('/api/web/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: value }),
+      });
+
+      if (response.status === 429) {
+        setError('Слишком много сообщений. Подождите пару минут.');
+        return;
+      }
+      if (!response.ok) {
+        setError('Не получилось отправить. Попробуйте ещё раз.');
+        return;
+      }
+
+      setText('');
+      const payload = (await response.json()) as { bot_enabled?: boolean; message_id?: string };
+
+      // Сообщение уже в БД; показываем его сразу, чтобы поле не пустовало до поллинга.
+      if (typeof payload.message_id === 'string') {
+        mergeMessages([
+          {
+            id: payload.message_id,
+            direction: 'in',
+            body: value,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+      }
+
+      if (typeof payload.bot_enabled === 'boolean') {
+        setBotEnabled(payload.bot_enabled);
+      }
+      await poll();
+    } catch {
+      setError('Нет связи с сервером. Проверьте интернет.');
+    } finally {
+      setSending(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={openChat}
+        // На мобиле снизу уже стоит «Записаться онлайн» — там чат открывается из «Контактов».
+        className="fixed right-4 bottom-4 z-40 hidden items-center gap-2 rounded-full bg-rose-dark px-5 py-3 text-sm font-medium text-white shadow-lg transition hover:opacity-90 sm:flex"
+      >
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.8 9.8 0 01-4-.8L3 20l1.3-3.9A7.6 7.6 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+          />
+        </svg>
+        Спросить AI-администратора
+      </button>
+    );
+  }
+
+  const showHistoryButton = hasHistory && (!historyLoaded || historyHasMore);
+
+  return (
+    <section
+      aria-label="Чат с администратором"
+      className="fixed inset-0 z-[60] flex h-full w-full flex-col overflow-hidden bg-white sm:inset-auto sm:right-4 sm:bottom-4 sm:h-[30rem] sm:w-[min(22rem,calc(100vw-2rem))] sm:rounded-2xl sm:border sm:border-border sm:shadow-xl"
+    >
+      <header
+        className="flex items-center justify-between gap-2 px-4 py-3 text-white"
+        style={{ backgroundColor: '#8B4A63' }}
+      >
+        <div>
+          <p className="text-sm font-semibold">AI-администратор</p>
+          <p className="text-xs text-white/80">zaiko.by</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          aria-label="Закрыть чат"
+          className="rounded px-2 py-1 text-lg leading-none hover:bg-white/15"
+        >
+          ×
+        </button>
+      </header>
+
+      <p className="border-b border-border bg-cream px-4 py-2 text-xs text-muted">
+        {botEnabled ? CHAT_NOTICE : BOT_DISABLED_NOTICE}{' '}
+        <a className="underline" href="/privacy">
+          Как обрабатываются данные
+        </a>
+      </p>
+
+      <div
+        ref={messagesBox}
+        className="flex-1 space-y-2 overflow-y-auto px-3 py-3"
+        data-testid="chat-messages"
+      >
+        <div className="mr-6 rounded-2xl rounded-bl-sm bg-rose-light px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-charcoal">
+          {botEnabled
+            ? (greeting ?? 'Напишите вопрос — отвечу в течение нескольких секунд.')
+            : BOT_DISABLED_NOTICE}
+        </div>
+
+        {showHistoryButton ? (
+          <div className="flex justify-center py-1">
+            <button
+              type="button"
+              onClick={() => void loadHistory()}
+              disabled={loadingHistory}
+              className="rounded-full border border-border bg-white px-3 py-1 text-xs text-muted transition hover:border-rose-dark hover:text-rose-dark disabled:opacity-50"
+            >
+              {loadingHistory ? 'Загружаю…' : historyLoaded ? 'Ещё' : 'Загрузить последний диалог'}
+            </button>
+          </div>
+        ) : null}
+
+        {history.map((message) => (
+          <MessageBubble key={message.id} message={message} />
+        ))}
+
+        {messages.map((message) => (
+          <MessageBubble key={message.id} message={message} />
+        ))}
+      </div>
+
+      {error ? (
+        <p className="px-4 pb-1 text-xs leading-relaxed text-red-700" role="status">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="px-3 pb-1">
+        <button
+          type="button"
+          onClick={() => void send('Позовите мастера')}
+          title="Если нужен человек — сообщение увидит мастер"
+          disabled={sending}
+          className="w-full rounded-lg border border-rose-dark px-3 py-2 text-xs font-medium text-rose-dark disabled:opacity-50"
+        >
+          Позвать мастера
+        </button>
+      </div>
+
+      <form
+        className="flex items-end gap-2 border-t border-border p-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send();
+        }}
+      >
+        <textarea
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          rows={2}
+          maxLength={2000}
+          placeholder="Ваш вопрос…"
+          className="max-h-24 flex-1 resize-none rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-rose-dark"
+        />
+        <button
+          type="submit"
+          disabled={sending}
+          className="rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          style={{ backgroundColor: '#8B4A63' }}
+        >
+          Отправить
+        </button>
+      </form>
+    </section>
+  );
+}

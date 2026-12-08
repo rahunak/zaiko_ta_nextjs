@@ -433,12 +433,7 @@ export default function AiChat() {
         className="flex-1 space-y-2 overflow-y-auto px-3 py-3"
         data-testid="chat-messages"
       >
-        <div className="mr-6 rounded-2xl rounded-bl-sm bg-rose-light px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-charcoal">
-          {botEnabled
-            ? (greeting ?? 'Напишите вопрос — отвечу в течение нескольких секунд.')
-            : BOT_DISABLED_NOTICE}
-        </div>
-
+        {/* Сверху: история листается вверх, и кнопка сразу говорит, что прошлый диалог есть. */}
         {showHistoryButton ? (
           <div className="flex justify-center py-1">
             <button
@@ -451,6 +446,12 @@ export default function AiChat() {
             </button>
           </div>
         ) : null}
+
+        <div className="mr-6 rounded-2xl rounded-bl-sm bg-rose-light px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-charcoal">
+          {botEnabled
+            ? (greeting ?? 'Напишите вопрос — отвечу в течение нескольких секунд.')
+            : BOT_DISABLED_NOTICE}
+        </div>
 
         {history.map((message) => (
           <MessageBubble key={message.id} message={message} />

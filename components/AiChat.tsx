@@ -16,11 +16,18 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+/** Разметку кликабельного текста считает сервер (`web/messages.ts` в модуле). */
+type ChatSegment = { text: string; send: string | null };
+/** Кнопки «да/нет» под карточкой подтверждения — тоже с сервера. */
+type ChatSuggestion = { label: string; send: string };
+
 type ChatMessage = {
   id: string;
   direction: 'in' | 'out';
   body: string;
   createdAt: string;
+  segments?: ChatSegment[];
+  suggestions?: ChatSuggestion[];
 };
 
 /** Два вызова на один тик (прокси + модуль) — интервал вдвое больше, чем на chat.zaiko.by. */
@@ -54,7 +61,54 @@ function formatMessageTime(iso: string): string {
   }).format(date);
 }
 
-function MessageBubble({ message }: { message: ChatMessage }) {
+/**
+ * Названия услуг и времена в сообщениях бота — кликабельный текст: нажатие отправляет
+ * точное значение (название услуги или «11:15») обычным сообщением, и флоу записи
+ * распознаёт его так же, как набранное вручную. Куски приходят с сервера, поэтому
+ * своей копии правил разметки у сайта нет.
+ */
+function MessageText({
+  body,
+  segments,
+  onSend,
+}: {
+  body: string;
+  segments?: ChatSegment[] | undefined;
+  onSend: (value: string) => void;
+}) {
+  if (!segments || segments.length === 0) {
+    return <>{body}</>;
+  }
+
+  return (
+    <>
+      {segments.map((segment, index) => {
+        const { text, send } = segment;
+
+        return send ? (
+          <button
+            key={index}
+            type="button"
+            onClick={() => onSend(send)}
+            className="font-medium text-rose-dark underline decoration-dotted underline-offset-2 transition hover:opacity-70"
+          >
+            {text}
+          </button>
+        ) : (
+          <span key={index}>{text}</span>
+        );
+      })}
+    </>
+  );
+}
+
+function MessageBubble({
+  message,
+  onSend,
+}: {
+  message: ChatMessage;
+  onSend: (value: string) => void;
+}) {
   const fromBot = message.direction === 'out';
 
   return (
@@ -70,7 +124,12 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           fromBot ? 'text-charcoal' : 'text-white'
         }`}
       >
-        {message.body}
+        {/* Кликабельность — только у ответов бота: в своём сообщении это был бы клик по себе. */}
+        {fromBot ? (
+          <MessageText body={message.body} segments={message.segments} onSend={onSend} />
+        ) : (
+          message.body
+        )}
       </p>
       <p
         className={`mt-1 text-right text-[10px] leading-none ${
@@ -79,6 +138,20 @@ function MessageBubble({ message }: { message: ChatMessage }) {
       >
         <time dateTime={message.createdAt}>{formatMessageTime(message.createdAt)}</time>
       </p>
+      {fromBot && message.suggestions && message.suggestions.length > 0 ? (
+        <div className="mt-2 flex flex-wrap justify-end gap-2">
+          {message.suggestions.map((suggestion) => (
+            <button
+              key={suggestion.send}
+              type="button"
+              onClick={() => onSend(suggestion.send)}
+              className="rounded-full border border-rose-dark bg-white px-3 py-1 text-xs font-medium text-rose-dark transition hover:bg-cream"
+            >
+              {suggestion.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -90,6 +163,7 @@ export default function AiChat() {
   /** Прошлый диалог, старые сверху, грузится кнопкой над ним. */
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [greeting, setGreeting] = useState<string | null>(null);
+  const [greetingSegments, setGreetingSegments] = useState<ChatSegment[] | undefined>();
   const [hasHistory, setHasHistory] = useState(false);
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -177,6 +251,7 @@ export default function AiChat() {
 
     const payload = (await response.json()) as {
       greeting?: string | null;
+      greeting_segments?: ChatSegment[];
       cursor?: string;
       has_history?: boolean;
       bot_enabled?: boolean;
@@ -184,6 +259,9 @@ export default function AiChat() {
 
     if (typeof payload.greeting === 'string') {
       setGreeting(payload.greeting);
+    }
+    if (Array.isArray(payload.greeting_segments)) {
+      setGreetingSegments(payload.greeting_segments);
     }
     if (typeof payload.cursor === 'string') {
       lastCursor.current = payload.cursor;
@@ -448,17 +526,23 @@ export default function AiChat() {
         ) : null}
 
         <div className="mr-6 rounded-2xl rounded-bl-sm bg-rose-light px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-charcoal">
-          {botEnabled
-            ? (greeting ?? 'Напишите вопрос — отвечу в течение нескольких секунд.')
-            : BOT_DISABLED_NOTICE}
+          <MessageText
+            body={
+              botEnabled
+                ? (greeting ?? 'Напишите вопрос — отвечу в течение нескольких секунд.')
+                : BOT_DISABLED_NOTICE
+            }
+            segments={botEnabled ? greetingSegments : undefined}
+            onSend={(value) => void send(value)}
+          />
         </div>
 
         {history.map((message) => (
-          <MessageBubble key={message.id} message={message} />
+          <MessageBubble key={message.id} message={message} onSend={(value) => void send(value)} />
         ))}
 
         {messages.map((message) => (
-          <MessageBubble key={message.id} message={message} />
+          <MessageBubble key={message.id} message={message} onSend={(value) => void send(value)} />
         ))}
 
         {awaitingReply ? (

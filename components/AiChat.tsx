@@ -90,7 +90,7 @@ function MessageText({
             key={index}
             type="button"
             onClick={() => onSend(send)}
-            className="font-medium text-rose-dark underline decoration-dotted underline-offset-2 transition hover:opacity-70"
+            className="inline cursor-pointer text-left align-baseline font-medium text-rose-dark underline decoration-dotted underline-offset-2 transition hover:opacity-70"
           >
             {text}
           </button>

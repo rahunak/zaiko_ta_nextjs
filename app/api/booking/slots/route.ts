@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { guardBookingApi, jsonError, jsonOk } from '@/lib/booking-api/auth';
 import { parseSlotsQuery } from '@/lib/booking-api/validation';
-import { getSlotsInRange } from '@/lib/availability';
+import { getClosedDaysInRange, getSlotsInRange } from '@/lib/availability';
 import { query } from '@/lib/db';
 import { toBelarusDate } from '@/lib/dikidi/time';
 
@@ -46,11 +46,17 @@ export async function GET(request: Request): Promise<NextResponse> {
     durationMin = Number(service.duration_min);
   }
 
-  const slots = await getSlotsInRange(parsed.from, parsed.to, durationMin as number);
+  const [slots, closedDays] = await Promise.all([
+    getSlotsInRange(parsed.from, parsed.to, durationMin as number),
+    getClosedDaysInRange(parsed.from, parsed.to),
+  ]);
 
   return jsonOk({
     serviceName,
     durationMin,
+    // Выходные по расписанию: без этого поля AI-администратор не может сказать
+    // «сегодня выходной» и молча предлагает следующий день.
+    closedDays,
     slots: slots.flatMap((slot) => {
       const startsAt = toBelarusDate(slot.date, slot.time);
       return startsAt ? [{ date: slot.date, time: slot.time, startsAt: startsAt.toISOString() }] : [];

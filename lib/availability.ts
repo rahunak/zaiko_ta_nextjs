@@ -144,6 +144,28 @@ export async function getWorkingWindow(dateKey: string): Promise<WorkingWindow |
   return computeWorkingWindow(def, override, dateKey);
 }
 
+/**
+ * Даты диапазона, в которые мастер не работает: правило недели без дня или
+ * `master_schedule_overrides.is_working = false`. AI-администратору нужен этот
+ * признак, чтобы отличить выходной от полностью занятого дня: API слотов сам по
+ * себе отдаёт только свободные времена и разницы не видит.
+ */
+export async function getClosedDaysInRange(fromKey: string, toKey: string): Promise<string[]> {
+  const [def, overrides] = await Promise.all([
+    getDefaultSchedule(),
+    getOverridesInRange(fromKey, toKey),
+  ]);
+
+  const closed: string[] = [];
+  for (let dateKey = fromKey; dateKey <= toKey; dateKey = addDays(dateKey, 1)) {
+    if (!computeWorkingWindow(def, overrides.get(dateKey) ?? null, dateKey)) {
+      closed.push(dateKey);
+    }
+  }
+
+  return closed;
+}
+
 export async function getOverridesInRange(
   fromKey: string,
   toKey: string,

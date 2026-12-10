@@ -44,4 +44,6 @@ export type ScheduleEntry = {
   comment: string;
   syncStatus?: 'local' | 'synced' | 'failed';
   syncError?: string | null;
+  /** Заявка из AI-чата: `pending` показывает мастеру кнопки подтверждения. */
+  aiConfirmation?: 'pending' | 'confirmed' | 'declined' | null;
 };

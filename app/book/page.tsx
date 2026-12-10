@@ -36,6 +36,7 @@ const ERRORS: Record<string, string> = {
   past_time: 'Нельзя записаться на прошедшее время.',
   slot_unavailable: 'Выбранное время недоступно. Выберите другой слот.',
   invalid_service: 'Выберите услугу из списка.',
+  rate_limited: 'Слишком много попыток записи. Попробуйте через час или напишите мастеру.',
 };
 
 type BookedAppointment = {

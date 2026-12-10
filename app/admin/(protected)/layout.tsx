@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import AdminNav from '@/components/AdminNav';
 import { requireUser } from '@/lib/auth/session';
-import { logoutAction } from '../actions';
+import { logoutAction, logoutEverywhereAction } from '../actions';
 
 export default async function ProtectedAdminLayout({
   children,
@@ -26,6 +26,15 @@ export default async function ProtectedAdminLayout({
                 className="min-h-9 rounded-lg border border-border bg-cream/60 px-3 py-1.5 transition hover:border-rose hover:bg-cream hover:text-rose-dark"
               >
                 Выйти
+              </button>
+            </form>
+            <form action={logoutEverywhereAction}>
+              <button
+                type="submit"
+                title="Завершить все сессии этого логина, включая другие устройства"
+                className="min-h-9 rounded-lg border border-transparent px-2 py-1.5 text-xs text-muted underline-offset-2 transition hover:border-border hover:underline"
+              >
+                Выйти везде
               </button>
             </form>
           </div>

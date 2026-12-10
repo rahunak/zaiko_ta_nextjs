@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { sendTelegramToChat, readEnv } from '@/lib/telegram';
+import {
+  answerTelegramCallback,
+  isMasterChat,
+  sendTelegramToChat,
+  readEnv,
+} from '@/lib/telegram';
 import {
   clientReminderLeadText,
   CLIENT_REMINDER_HOURS,
@@ -30,7 +35,69 @@ type TelegramUpdate = {
     chat?: { id?: number | string };
     from?: { first_name?: string };
   };
+  callback_query?: {
+    id?: string;
+    data?: string;
+    message?: { chat?: { id?: number | string } };
+  };
 };
+
+/** `aiconf:<id>:ok|no` — кнопки в уведомлении о заявке из AI-чата. */
+const AI_CONFIRM_PATTERN = /^aiconf:(\d{1,18}):(ok|no)$/;
+
+/**
+ * Решение мастера по заявке из AI-чата. Право менять запись даёт только chat_id
+ * из TELEGRAM_MASTER_CHAT_ID: сообщение с кнопками можно переслать, а подтвердить
+ * чужую заявку — нет.
+ */
+async function handleAiConfirmation(query_: NonNullable<TelegramUpdate['callback_query']>) {
+  const callbackId = query_.id;
+  const chatId = query_.message?.chat?.id;
+
+  if (!isMasterChat(chatId)) {
+    if (callbackId) await answerTelegramCallback(callbackId, 'Недостаточно прав');
+    return NextResponse.json({ ok: false, error: 'forbidden' }, { status: 403 });
+  }
+
+  const match = AI_CONFIRM_PATTERN.exec(query_.data ?? '');
+  if (!match) {
+    if (callbackId) await answerTelegramCallback(callbackId, 'Неизвестное действие');
+    return NextResponse.json({ ok: true, skipped: true });
+  }
+
+  const appointmentId = Number(match[1]);
+  const confirm = match[2] === 'ok';
+
+  try {
+    const { rowCount } = confirm
+      ? await query(
+          `update appointments
+              set ai_confirmation = 'confirmed', updated_at = now()
+            where id = $1 and ai_confirmation = 'pending' and cancelled_at is null`,
+          [appointmentId],
+        )
+      : await query(
+          `update appointments
+              set ai_confirmation = 'declined', cancelled_at = now(),
+                  cancelled_source = 'master', updated_at = now()
+            where id = $1 and ai_confirmation = 'pending' and cancelled_at is null`,
+          [appointmentId],
+        );
+
+    const handled = (rowCount ?? 0) > 0;
+    const message = handled
+      ? confirm
+        ? 'Запись подтверждена'
+        : 'Заявка отклонена, время освобождено'
+      : 'Заявка уже обработана';
+
+    if (callbackId) await answerTelegramCallback(callbackId, message);
+    return NextResponse.json({ ok: true, handled, decision: confirm ? 'confirmed' : 'declined' });
+  } catch {
+    if (callbackId) await answerTelegramCallback(callbackId, 'Не получилось, попробуйте ещё раз');
+    return NextResponse.json({ ok: false, error: 'update_failed' }, { status: 500 });
+  }
+}
 
 type AppointmentRow = {
   id: string;
@@ -44,9 +111,17 @@ type AppointmentRow = {
 const SITE = 'https://zaiko.by';
 
 export async function POST(request: Request): Promise<NextResponse> {
-  // Если секрет задан — проверяем заголовок, который Telegram присылает при setWebhook.
+  // Fail-closed (находка 6 пентеста 2026-12-10): без секрета вебхук не работает.
+  // Раньше отсутствие env означало «пускаем всех», и забытая переменная на превью
+  // открывала запись в календарь и привязку chat_id любому желающему.
   const secret = readEnv('TELEGRAM_CLIENT_WEBHOOK_SECRET');
-  if (secret && request.headers.get('x-telegram-bot-api-secret-token') !== secret) {
+  if (!secret) {
+    return NextResponse.json(
+      { ok: false, error: 'webhook_secret_not_configured' },
+      { status: 503 },
+    );
+  }
+  if (request.headers.get('x-telegram-bot-api-secret-token') !== secret) {
     return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
   }
 
@@ -55,6 +130,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     update = (await request.json()) as TelegramUpdate;
   } catch {
     return NextResponse.json({ ok: false, error: 'invalid_json' }, { status: 400 });
+  }
+
+  if (update.callback_query) {
+    return handleAiConfirmation(update.callback_query);
   }
 
   const text = update.message?.text?.trim() ?? '';

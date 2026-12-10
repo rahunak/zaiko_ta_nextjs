@@ -263,3 +263,17 @@ alter table master_schedule_default    enable row level security;
 alter table master_schedule_overrides  enable row level security;
 alter table reminders                  enable row level security;
 alter table services                   enable row level security;
+
+-- --- Подтверждение записи из AI-чата (пентест 2026-12-10) ---
+-- Запись из чата приходит от анонимного посетителя: имя и телефон ничем не
+-- подтверждены, поэтому она создаётся как заявка (`pending`) и ждёт решения мастера
+-- в Telegram или в расписании админки. /book и записи из админки сюда не попадают
+-- (`null`). Отклонённая заявка отменяется мягко — история остаётся.
+alter table appointments add column if not exists ai_confirmation text;
+alter table appointments drop constraint if exists appointments_ai_confirmation_check;
+alter table appointments add constraint appointments_ai_confirmation_check
+  check (ai_confirmation is null or ai_confirmation in ('pending', 'confirmed', 'declined'));
+
+-- Админка и уведомления ищут только ожидающие заявки.
+create index if not exists appointments_ai_pending_idx
+  on appointments (starts_at) where ai_confirmation = 'pending';

@@ -15,12 +15,36 @@ function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-/** Создаёт серверную сессию в БД и ставит httpOnly-cookie. */
-export async function createSession(userId: number): Promise<void> {
+/**
+ * Удаляет все сессии пользователя (все устройства). Возвращает число строк.
+ *
+ * Используется ротацией при входе и кнопкой «Выйти везде»: токен, выданный
+ * раньше, перестаёт работать сразу, а не через 7 дней.
+ */
+export async function revokeAllSessions(userId: number): Promise<number> {
+  const { rowCount } = await query('delete from admin_sessions where user_id = $1', [userId]);
+  return rowCount ?? 0;
+}
+
+/**
+ * Создаёт серверную сессию в БД и ставит httpOnly-cookie.
+ *
+ * При входе (`revokeOtherDevices`) сначала гасятся прежние сессии пользователя:
+ * новый токен не сосуществует со старым, поэтому украденная cookie умирает на
+ * следующем входе владельца. Вход на нескольких устройствах тогда требует
+ * повторного входа на первом — это осознанный выбор в пользу ротации.
+ */
+export async function createSession(
+  userId: number,
+  options: { revokeOtherDevices?: boolean } = {},
+): Promise<void> {
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
   await query('delete from admin_sessions where expires_at < now()');
+  if (options.revokeOtherDevices) {
+    await revokeAllSessions(userId);
+  }
   await query(
     `insert into admin_sessions (user_id, token_hash, expires_at)
      values ($1, $2, $3)`,

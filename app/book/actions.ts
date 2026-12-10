@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { query } from '@/lib/db';
 import { createBooking } from '@/lib/booking';
@@ -8,8 +9,17 @@ import { notifyMasterAboutBooking } from '@/lib/notifications/booking';
 import { checkDikidiSlot } from '@/lib/dikidi/availability';
 import { sendAppointmentToDikidi } from '@/lib/dikidi/send';
 import { belarusDateKey, toBelarusDate } from '@/lib/dikidi/time';
+import {
+  clientIpFromHeaders,
+  consumeRateLimit,
+  rateLimitKey,
+} from '@/lib/rate-limit/redis';
 import { getAppSettings } from '@/lib/settings';
 import { withQuery } from '@/lib/url';
+
+/** Публичная форма: 5 записей в час с одного IP. Без лимита её можно заспамить. */
+const BOOK_LIMIT = 5;
+const BOOK_WINDOW_MS = 60 * 60_000;
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^\d{2}:\d{2}$/;
@@ -74,6 +84,17 @@ export async function bookAppointment(formData: FormData): Promise<void> {
   }
   if (startsAt.getTime() <= Date.now()) {
     fail('past_time');
+  }
+
+  // Лимит стоит после дешёвой валидации: опечатка в телефоне не сжигает попытку.
+  // Redis — общий на все инстансы; без него решение `null` и лимита нет (fail-open).
+  const rateLimit = await consumeRateLimit(
+    rateLimitKey('book', clientIpFromHeaders(await headers())),
+    BOOK_LIMIT,
+    BOOK_WINDOW_MS,
+  );
+  if (rateLimit && !rateLimit.allowed) {
+    fail('rate_limited');
   }
 
   // Проверка слота и вставка — одна транзакция под локом на дату:

@@ -176,11 +176,15 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
     // Неугадываемый токен для deep-link бота: по нему клиент включает напоминание.
     const clientToken = randomBytes(9).toString('hex');
 
+    // Запись из AI-чата — заявка: имя и телефон не подтверждены, мастер решает сам.
+    const aiConfirmation = input.source === 'ai' ? 'pending' : null;
+
     const { rows: inserted } = await client.query<{ id: string }>(
       `insert into appointments
          (client_name, client_phone, service_id, service_name, starts_at,
-          duration_min, price, comment, source, sync_status, client_token, external_ref)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'local', $10, $11)
+          duration_min, price, comment, source, sync_status, client_token, external_ref,
+          ai_confirmation)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'local', $10, $11, $12)
        returning id`,
       [
         input.clientName,
@@ -194,6 +198,7 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
         input.source,
         clientToken,
         input.externalRef ?? null,
+        aiConfirmation,
       ],
     );
 

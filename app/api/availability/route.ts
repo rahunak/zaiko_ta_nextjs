@@ -1,11 +1,29 @@
 import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import {
+  clientIpFromHeaders,
+  consumeRateLimit,
+  rateLimitKey,
+} from '@/lib/rate-limit/redis';
+import {
   getAvailableDates,
   getAvailableSlots,
 } from '@/lib/availability';
 
 export async function GET(request: Request) {
+  // Публичный и без токена: без лимита перебор дат грузит БД (находка 3 пентеста).
+  const decision = await consumeRateLimit(
+    rateLimitKey('availability', clientIpFromHeaders(request.headers)),
+    60,
+    10 * 60_000,
+  );
+  if (decision && !decision.allowed) {
+    return NextResponse.json(
+      { error: 'rate_limited' },
+      { status: 429, headers: { 'retry-after': String(decision.retryAfterSec) } },
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const serviceIdsParam = searchParams.get('serviceIds');
   const serviceId = searchParams.get('serviceId');

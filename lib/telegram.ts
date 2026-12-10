@@ -119,7 +119,12 @@ async function readJson(response: Response): Promise<TelegramPayload | null> {
 }
 
 /** Одна отправка в один chat_id. Никогда не бросает: вызывающему нужен результат, а не исключение. */
-async function sendOne(token: string, chatId: string, text: string): Promise<TelegramSendResult> {
+async function sendOne(
+  token: string,
+  chatId: string,
+  text: string,
+  replyMarkup?: unknown,
+): Promise<TelegramSendResult> {
   let response: Response;
 
   try {
@@ -130,6 +135,7 @@ async function sendOne(token: string, chatId: string, text: string): Promise<Tel
         chat_id: chatId,
         text: escapeHtml(text),
         parse_mode: 'HTML',
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
@@ -182,7 +188,10 @@ async function sendOne(token: string, chatId: string, text: string): Promise<Tel
  * одну доставку. Иначе заблокировавший бота второй получатель заставлял бы очередь
  * повторять напоминание, и первый получал бы его по разу на каждую попытку.
  */
-export async function sendTelegramMessageDetailed(text: string): Promise<TelegramSendResult> {
+export async function sendTelegramMessageDetailed(
+  text: string,
+  replyMarkup?: unknown,
+): Promise<TelegramSendResult> {
   const token = masterBotToken();
   const recipients = chatIds();
 
@@ -195,7 +204,9 @@ export async function sendTelegramMessageDetailed(text: string): Promise<Telegra
     };
   }
 
-  const results = await Promise.all(recipients.map((chatId) => sendOne(token, chatId, text)));
+  const results = await Promise.all(
+    recipients.map((chatId) => sendOne(token, chatId, text, replyMarkup)),
+  );
   const delivered = results.filter((result) => result.ok);
   const failures = results.filter((result) => !result.ok);
 
@@ -248,7 +259,7 @@ export async function sendTelegramToChatDetailed(
  * Нужно вызывающему коду: напоминание нельзя помечать отправленным,
  * если Telegram ответил ошибкой — иначе оно потеряется навсегда.
  */
-export async function sendTelegramMessage(text: string): Promise<boolean> {
+export async function sendTelegramMessage(text: string, replyMarkup?: unknown): Promise<boolean> {
   const token = masterBotToken();
   const recipients = chatIds();
 
@@ -256,8 +267,49 @@ export async function sendTelegramMessage(text: string): Promise<boolean> {
     return false;
   }
 
-  const results = await Promise.all(recipients.map((chatId) => sendOne(token, chatId, text)));
+  const results = await Promise.all(
+    recipients.map((chatId) => sendOne(token, chatId, text, replyMarkup)),
+  );
   return results.length > 0 && results.every((result) => result.ok);
+}
+
+/**
+ * Нажатие кнопки пришло от мастера? Callback-кнопки «подтвердить/отклонить»
+ * меняют данные, поэтому проверяется именно chat_id из env, а не факт наличия
+ * сообщения с кнопкой: переслать сообщение можно, а право менять запись — нет.
+ */
+export function isMasterChat(chatId: string | number | undefined): boolean {
+  if (chatId === undefined || chatId === null) {
+    return false;
+  }
+  return chatIds().includes(String(chatId));
+}
+
+/**
+ * Ответ на нажатие inline-кнопки. Telegram держит «часики» на кнопке, пока
+ * приложение не ответит; без ответа клиент видит вечную загрузку.
+ * Никогда не бросает: подтверждение записи уже произошло, ответ на кнопку — UX.
+ */
+export async function answerTelegramCallback(
+  callbackQueryId: string,
+  text: string,
+): Promise<boolean> {
+  const token = masterBotToken();
+  if (!token || !callbackQueryId) {
+    return false;
+  }
+
+  try {
+    const response = await fetch(`${TELEGRAM_API}/bot${token}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callback_query_id: callbackQueryId, text, show_alert: false }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**

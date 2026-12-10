@@ -20,6 +20,8 @@ export type LocalScheduleRow = {
   sync_status: 'local' | 'synced' | 'failed';
   sync_error: string | null;
   dikidi_id: string | null;
+  /** `pending` — заявка из AI-чата ждёт решения мастера. */
+  ai_confirmation: 'pending' | 'confirmed' | 'declined' | null;
 };
 
 /** Записи за диапазон `[rangeStart, rangeEnd)` без отменённых, по времени начала. */
@@ -29,7 +31,8 @@ export async function loadLocalSchedule(
 ): Promise<LocalScheduleRow[]> {
   const { rows } = await query<LocalScheduleRow>(
     `select id, source, client_name, client_phone, service_name, starts_at,
-            duration_min, price, comment, sync_status, sync_error, dikidi_id
+            duration_min, price, comment, sync_status, sync_error, dikidi_id,
+            ai_confirmation
        from appointments
       where source in ('admin', 'online', 'ai')
         and cancelled_at is null

@@ -3,6 +3,7 @@ import { guardBookingApi, jsonError, jsonOk } from '@/lib/booking-api/auth';
 import { parseBookingPayload } from '@/lib/booking-api/validation';
 import { createBooking } from '@/lib/booking';
 import { query } from '@/lib/db';
+import { notifyMasterAboutBooking } from '@/lib/notifications/booking';
 import { toBelarusDate } from '@/lib/dikidi/time';
 
 export const dynamic = 'force-dynamic';
@@ -13,13 +14,14 @@ type AppointmentResponse = {
   ends_at: Date;
   service_name: string;
   duration_min: number;
+  price: string;
 };
 
 async function loadAppointment(id: number): Promise<AppointmentResponse | null> {
   // `ends_at` в таблице нет: конец визита — это starts_at + duration_min.
   const { rows } = await query<AppointmentResponse>(
     `select id, starts_at, starts_at + make_interval(mins => duration_min) as ends_at,
-            service_name, duration_min
+            service_name, duration_min, price
        from appointments
       where id = $1`,
     [id],
@@ -82,6 +84,21 @@ export async function POST(request: Request): Promise<NextResponse> {
     const appointment = await loadAppointment(result.id);
     if (!appointment) return jsonError(500, 'appointment_missing');
 
+    // Заявка из чата требует решения мастера: уведомление с кнопками уходит только
+    // при первом создании — повтор с тем же externalRef не должен слать его снова.
+    if (!result.existing) {
+      await notifyMasterAboutBooking({
+        id: Number(appointment.id),
+        clientName: input.clientName,
+        clientPhone: input.clientPhone,
+        serviceName: appointment.service_name,
+        startsAt: new Date(appointment.starts_at),
+        durationMin: appointment.duration_min,
+        price: Number(appointment.price),
+        channel: 'ai',
+      });
+    }
+
     return jsonOk(
       {
         ok: true,
@@ -93,8 +110,16 @@ export async function POST(request: Request): Promise<NextResponse> {
       },
       result.existing ? 200 : 201,
     );
-  } catch {
+  } catch (error) {
     // Текст ошибки БД наружу не отдаём: в нём бывают имена таблиц и параметры.
+    // В лог — только код/класс ошибки: значения строк могут содержать телефон.
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : error instanceof Error
+          ? error.name
+          : 'unknown';
+    console.error(`[booking] create failed: ${code}`);
     return jsonError(500, 'booking_failed');
   }
 }

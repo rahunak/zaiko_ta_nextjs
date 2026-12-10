@@ -19,6 +19,7 @@ import {
   cancelAppointment,
   cancelDikidiAppointment,
   claimDikidiAppointment,
+  decideAiBooking,
 } from '../../actions';
 
 /** Что сказать пользователю, если действие не удалось. */
@@ -57,6 +58,7 @@ function localEntries(rows: LocalScheduleRow[]): ScheduleEntry[] {
       comment: row.comment,
       syncStatus: row.sync_status,
       syncError: row.sync_error,
+      aiConfirmation: row.ai_confirmation,
     };
   });
 }
@@ -86,6 +88,11 @@ function failureHint(kind: string, message: string): string {
 function sourceBadge(entry: ScheduleEntry) {
   if (entry.source === 'dikidi') {
     return { label: 'DIKIDI', className: 'bg-gold-light text-gold' };
+  }
+
+  // Заявка из чата держит время, пока мастер не решил: это видно в бейдже и в кнопках.
+  if (entry.aiConfirmation === 'pending') {
+    return { label: 'AI-чат · ждёт подтверждения', className: 'bg-gold-light text-gold' };
   }
 
   // Онлайн-запись (/book), AI-чат и запись, созданная мастером, — разные каналы.
@@ -367,6 +374,46 @@ export default async function SchedulePage({
 
                       {entry.source !== 'dikidi' ? (
                         <>
+                          {entry.aiConfirmation === 'pending' ? (
+                            <>
+                              <form
+                                action={decideAiBooking}
+                                className="flex-1 basis-[calc(50%-0.25rem)] sm:flex-none sm:basis-auto"
+                              >
+                                <input
+                                  type="hidden"
+                                  name="appointmentId"
+                                  value={entry.key.replace('admin:', '')}
+                                />
+                                <input type="hidden" name="decision" value="confirm" />
+                                <input type="hidden" name="backTo" value={backTo} />
+                                <button
+                                  type="submit"
+                                  className="min-h-9 w-full rounded-lg border border-rose bg-rose-light/50 px-3 py-1.5 text-xs font-medium text-rose-dark transition hover:bg-rose-light"
+                                >
+                                  Подтвердить
+                                </button>
+                              </form>
+                              <form
+                                action={decideAiBooking}
+                                className="flex-1 basis-[calc(50%-0.25rem)] sm:flex-none sm:basis-auto"
+                              >
+                                <input
+                                  type="hidden"
+                                  name="appointmentId"
+                                  value={entry.key.replace('admin:', '')}
+                                />
+                                <input type="hidden" name="decision" value="decline" />
+                                <input type="hidden" name="backTo" value={backTo} />
+                                <button
+                                  type="submit"
+                                  className="min-h-9 w-full rounded-lg border border-border bg-cream/40 px-3 py-1.5 text-xs text-muted transition hover:border-rose hover:bg-cream hover:text-rose-dark"
+                                >
+                                  Отклонить
+                                </button>
+                              </form>
+                            </>
+                          ) : null}
                           <Link
                             href={`/admin/appointments/${entry.key.replace('admin:', '')}`}
                             className="flex min-h-9 flex-1 basis-[calc(50%-0.25rem)] items-center justify-center rounded-lg border border-border bg-cream/40 px-3 py-1.5 text-xs transition hover:border-rose hover:bg-cream hover:text-rose-dark sm:flex-none sm:basis-auto"

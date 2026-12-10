@@ -9,6 +9,7 @@ import {
   createSession,
   destroySession,
   requireUser,
+  revokeAllSessions,
 } from '@/lib/auth/session';
 import { query } from '@/lib/db';
 import { hasTimeConflict } from '@/lib/availability';
@@ -24,6 +25,12 @@ import {
   recordFailure,
   resetAttempts,
 } from '@/lib/rate-limit';
+import {
+  clientIpFromHeaders,
+  consumeRateLimit,
+  rateLimitKey,
+  resetRateLimit,
+} from '@/lib/rate-limit/redis';
 
 const PHONE_PATTERN = /^\+?\d[\d\s()-]{6,19}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -44,9 +51,19 @@ export async function loginAction(formData: FormData): Promise<void> {
     fail('empty');
   }
 
-  // Перебор пароля: 5 неудачных попыток с одного IP за 10 минут.
-  const key = clientKey(await headers(), 'login');
-  if (attemptsLeft(key, LOGIN_LIMIT) <= 0) {
+  // Перебор пароля: 5 попыток с одного IP за 10 минут. Redis считает окно общим
+  // для всех инстансов Vercel (находка 5 пентеста); память — запасной вариант,
+  // когда REDIS_URL не задан или Redis недоступен.
+  const requestHeaders = await headers();
+  const key = clientKey(requestHeaders, 'login');
+  const redisKey = rateLimitKey('login', clientIpFromHeaders(requestHeaders));
+  const redisDecision = await consumeRateLimit(redisKey, LOGIN_LIMIT, LOGIN_WINDOW_MS);
+
+  if (redisDecision) {
+    if (!redisDecision.allowed) {
+      fail('rate_limited');
+    }
+  } else if (attemptsLeft(key, LOGIN_LIMIT) <= 0) {
     fail('rate_limited');
   }
 
@@ -61,12 +78,17 @@ export async function loginAction(formData: FormData): Promise<void> {
   if (!user || !valid) {
     // Небольшая задержка выравнивает время ответа для несуществующего логина.
     await new Promise((resolve) => setTimeout(resolve, 300));
-    recordFailure(key, LOGIN_WINDOW_MS);
+    // В Redis попытка уже посчитана вызовом consumeRateLimit — второй раз не считаем.
+    if (!redisDecision) {
+      recordFailure(key, LOGIN_WINDOW_MS);
+    }
     fail('invalid');
   }
 
   resetAttempts(key);
-  await createSession(Number(user.id));
+  await resetRateLimit(redisKey);
+  // Ротация: новый токен на входе, все прежние сессии этого логина гасятся.
+  await createSession(Number(user.id), { revokeOtherDevices: true });
 
   // Синхронизация DIKIDI больше не задерживает вход: она выполняется после ответа.
   after(async () => {
@@ -83,6 +105,14 @@ export async function loginAction(formData: FormData): Promise<void> {
 export async function logoutAction(): Promise<void> {
   await destroySession();
   redirect('/admin/login');
+}
+
+/** «Выйти везде»: гасит все сессии пользователя, включая текущую. */
+export async function logoutEverywhereAction(): Promise<void> {
+  const user = await requireUser();
+  await revokeAllSessions(user.id);
+  await destroySession();
+  redirect('/admin/login?logged_out=everywhere');
 }
 
 export async function createAppointment(formData: FormData): Promise<void> {
@@ -713,4 +743,48 @@ export async function updateAppointment(formData: FormData): Promise<void> {
   revalidatePath('/admin/schedule');
 
   redirect(`/admin/new?updated=${id}&sync=${sendResult.status === 'synced' ? 'synced' : 'failed'}`);
+}
+
+/**
+ * Решение мастера по заявке из AI-чата, если он не в Telegram.
+ *
+ * Подтверждение снимает флаг `pending`; отклонение мягко отменяет запись и
+ * освобождает время. Повторное нажатие безопасно: обе операции условны по
+ * `ai_confirmation = 'pending'`, поэтому «уже обработано» вместо ошибки.
+ */
+export async function decideAiBooking(formData: FormData): Promise<void> {
+  await requireUser();
+
+  const appointmentId = Number(String(formData.get('appointmentId') ?? ''));
+  const decision = String(formData.get('decision') ?? '');
+  const backTo = String(formData.get('backTo') ?? '/admin/schedule');
+
+  if (!Number.isFinite(appointmentId) || appointmentId <= 0) {
+    redirect(withQuery(backTo, { error: 'invalid_id' }));
+  }
+  if (decision !== 'confirm' && decision !== 'decline') {
+    redirect(withQuery(backTo, { error: 'invalid_decision' }));
+  }
+
+  if (decision === 'confirm') {
+    await query(
+      `update appointments
+          set ai_confirmation = 'confirmed', updated_at = now()
+        where id = $1 and ai_confirmation = 'pending'`,
+      [appointmentId],
+    );
+  } else {
+    await query(
+      `update appointments
+          set ai_confirmation = 'declined', cancelled_at = now(),
+              cancelled_source = 'master', updated_at = now()
+        where id = $1 and ai_confirmation = 'pending' and cancelled_at is null`,
+      [appointmentId],
+    );
+  }
+
+  revalidatePath('/admin/schedule');
+  revalidatePath('/admin/reminders');
+
+  redirect(withQuery(backTo, { ai: decision === 'confirm' ? 'confirmed' : 'declined' }));
 }

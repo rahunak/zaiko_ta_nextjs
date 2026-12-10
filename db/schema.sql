@@ -106,10 +106,12 @@ update appointments
  where client_token is null;
 
 -- Канал записи: admin — создана мастером, online — клиентом через /book,
--- dikidi — пришла из журнала DIKIDI. Нужен для честной аналитики каналов.
+-- dikidi — пришла из журнала DIKIDI, ai — из AI-чата (см. блок AI-администратора ниже).
+-- 'ai' здесь обязателен: скрипт идемпотентен и применяется повторно, а в базе уже
+-- могут быть AI-записи. Без него ADD CONSTRAINT падает на 23514 ещё до блока ниже.
 alter table appointments drop constraint if exists appointments_source_check;
 alter table appointments add constraint appointments_source_check
-  check (source in ('admin', 'online', 'dikidi'));
+  check (source in ('admin', 'online', 'dikidi', 'ai'));
 
 -- Сессия кабинета DIKIDI для прямых HTTP-запросов (транспорт http).
 -- Одна строка: cookie `token` переживает рестарт и общая для всех инстансов на serverless.

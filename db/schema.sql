@@ -245,3 +245,21 @@ create unique index if not exists appointments_external_ref_idx
 alter table appointments drop constraint if exists appointments_source_check;
 alter table appointments add constraint appointments_source_check
   check (source in ('admin', 'online', 'dikidi', 'ai'));
+
+-- --- Доступ к данным: RLS включён, политик нет ---
+-- Supabase Advisor ругается «RLS Disabled in Public» на каждую таблицу public, к которой
+-- может обратиться PostgREST с publishable-ключом. Приложение ходит в базу ролью `postgres`
+-- (владелец таблиц, pg напрямую, без Supabase SDK), поэтому RLS его не затрагивает.
+-- Для anon/authenticated включённый RLS без политик — это deny-all: даже при утечке
+-- publishable-ключа данные не отдадутся. Новые таблицы обязаны добавляться сюда же.
+alter table admin_users                enable row level security;
+alter table admin_sessions             enable row level security;
+alter table app_settings               enable row level security;
+alter table appointment_services       enable row level security;
+alter table appointments               enable row level security;
+alter table cron_runs                  enable row level security;
+alter table dikidi_auth                enable row level security;
+alter table master_schedule_default    enable row level security;
+alter table master_schedule_overrides  enable row level security;
+alter table reminders                  enable row level security;
+alter table services                   enable row level security;

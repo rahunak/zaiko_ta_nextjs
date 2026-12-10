@@ -23,6 +23,7 @@
    ```bash
    DATABASE_URL="<direct uri>" ADMIN_LOGIN=admin ADMIN_PASSWORD='...' bun run db:init
    ```
+   Повторный прогон также включает RLS на всех таблицах public (см. нюанс про RLS ниже).
    Скрипт идемпотентен: создаст таблицы, услуги, админа. Повторный запуск ничего не затрёт.
 5. Проверить: `DATABASE_URL="<pooler uri>" bun run dev` → войти в `/admin`, создать тестовую
    запись, убедиться, что она появилась в Supabase Table Editor.
@@ -43,8 +44,12 @@ pg_restore --no-owner --no-privileges -d "<direct uri>" zaiko.dump
   direct URL или отдельный клиент.
 - Free tier приостанавливает проект после 7 дней бездействия — для продакшена нужна активность
   или платный план.
-- RLS: по умолчанию таблицы доступны anon-ключу. Так как мы подключаемся postgres-ролью, включите
-  RLS без политик (или отзовите права у anon), чтобы при утечке ключа данные не отдались.
+- RLS: по умолчанию таблицы доступны anon-ключу. Так как мы подключаемся postgres-ролью,
+  RLS включён без политик (блок в конце `db/schema.sql`) — это deny-all для anon/authenticated,
+  при утечке publishable-ключа данные не отдадутся. Приложение работает как владелец таблиц и
+  RLS не замечает. Новые таблицы добавляйте в тот же блок: иначе Supabase Advisor снова покажет
+  «RLS Disabled in Public». Проверка после `db:init`:
+  `select tablename from pg_tables where schemaname = 'public' and rowsecurity = false;` — пусто.
 - SSL обязателен — URI должен содержать `sslmode=require`.
 - Порт 5432 часто блокируется корпоративными сетями — тогда для init используйте pooler через
   VPN или запускайте `db:init` на Vercel через one-off.

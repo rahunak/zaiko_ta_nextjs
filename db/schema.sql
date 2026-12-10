@@ -17,6 +17,11 @@ create table if not exists admin_sessions (
 
 create index if not exists admin_sessions_expires_idx on admin_sessions (expires_at);
 
+-- Что за устройство: строка «Активные сессии» показывает браузер и дату входа.
+-- IP — только хэш (lib/ip.ts), адрес в БД не пишется. Колонки добавлены 2026-12-10.
+alter table admin_sessions add column if not exists user_agent text;
+alter table admin_sessions add column if not exists ip_hash text;
+
 create table if not exists services (
   id bigserial primary key,
   name text not null unique,

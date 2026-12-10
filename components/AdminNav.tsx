@@ -9,6 +9,7 @@ const LINKS = [
   { href: '/admin/availability', label: 'График' },
   { href: '/admin/services', label: 'Порядок услуг' },
   { href: '/admin/reminders', label: 'Напоминания' },
+  { href: '/admin/sessions', label: 'Сессии' },
 ];
 
 /** Навигация админки: активный раздел виден сразу, а не только по заголовку. */

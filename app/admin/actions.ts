@@ -25,6 +25,7 @@ import {
   recordFailure,
   resetAttempts,
 } from '@/lib/rate-limit';
+import { hashIp } from '@/lib/ip';
 import {
   clientIpFromHeaders,
   consumeRateLimit,
@@ -88,7 +89,12 @@ export async function loginAction(formData: FormData): Promise<void> {
   resetAttempts(key);
   await resetRateLimit(redisKey);
   // Ротация: новый токен на входе, все прежние сессии этого логина гасятся.
-  await createSession(Number(user.id), { revokeOtherDevices: true });
+  // Устройство и псевдоним IP видит страница «Сессии» (адрес не хранится).
+  await createSession(Number(user.id), {
+    revokeOtherDevices: true,
+    userAgent: requestHeaders.get('user-agent'),
+    ipHash: hashIp(clientIpFromHeaders(requestHeaders)),
+  });
 
   // Синхронизация DIKIDI больше не задерживает вход: она выполняется после ответа.
   after(async () => {

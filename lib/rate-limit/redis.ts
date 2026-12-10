@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
-
 import { Redis } from 'ioredis';
+
+import { hashIp } from '@/lib/ip';
 
 /**
  * Лимитер на Redis (находка 5 пентеста 2026-12-10).
@@ -69,9 +69,7 @@ function getClient(): Redis | null {
 
 /** Ключ из IP: Redis не должен хранить адреса клиентов в открытом виде. */
 export function rateLimitKey(scope: string, ip: string): string {
-  const salt = process.env.RATE_LIMIT_SALT?.trim() || 'zaiko';
-  const digest = createHash('sha256').update(`${salt}:${ip}`).digest('hex').slice(0, 32);
-  return `rl:${scope}:${digest}`;
+  return `rl:${scope}:${hashIp(ip)}`;
 }
 
 /** IP клиента из заголовков: первый хоп `x-forwarded-for`, иначе `x-real-ip`. */

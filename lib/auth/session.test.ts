@@ -88,10 +88,8 @@ describe.skipIf(!HAS_LOCAL_DB)('сессии админки', () => {
   });
 
   afterAll(async () => {
-    await admin.query('delete from admin_users where login in ($1, $2)', [
-      LOGIN_OWNER,
-      LOGIN_OTHER,
-    ]);
+    // Каскад снесёт и сессии; шаблон покрывает пользователей из отдельных тестов.
+    await admin.query("delete from admin_users where login like 'session-test-%'");
     await admin.end();
   });
 
@@ -119,5 +117,56 @@ describe.skipIf(!HAS_LOCAL_DB)('сессии админки', () => {
 
   it('повторный отзыв безопасен и возвращает 0', async () => {
     expect(await session!.revokeAllSessions(ownerId)).toBe(0);
+  });
+
+  it('показывает только активные сессии пользователя', async () => {
+    const userId = await insertUser('session-test-list');
+    await insertSession(userId, 'session-test-list-1');
+    await insertSession(userId, 'session-test-list-2');
+    await admin.query(
+      `insert into admin_sessions (user_id, token_hash, expires_at)
+       values ($1, 'session-test-list-expired', now() - interval '1 minute')`,
+      [userId],
+    );
+
+    const sessions = await session!.listActiveSessions(userId);
+    expect(sessions.length).toBe(2);
+    expect(sessions.every((row) => row.expiresAt.getTime() > Date.now())).toBe(true);
+  });
+
+  it('точечный отзыв не даёт снять чужую сессию (IDOR)', async () => {
+    const userId = await insertUser('session-test-idor');
+    const otherId = await insertUser('session-test-idor-other');
+    await insertSession(userId, 'session-test-list-3');
+    await insertSession(otherId, 'session-test-list-other-2');
+
+    const { rows: foreignRows } = await admin.query<{ id: string }>(
+      'select id from admin_sessions where user_id = $1',
+      [otherId],
+    );
+    const foreignId = Number(foreignRows[0].id);
+
+    expect(await session!.revokeSessionById(userId, foreignId)).toBe(false);
+
+    const { rows: stillThere } = await admin.query<{ count: string }>(
+      'select count(*)::text as count from admin_sessions where id = $1',
+      [foreignId],
+    );
+    expect(stillThere[0].count).toBe('1');
+  });
+
+  it('точечный отзыв гасит свою сессию и оставляет остальные', async () => {
+    const userId = await insertUser('session-test-revoke');
+    await insertSession(userId, 'session-test-revoke-1');
+    await insertSession(userId, 'session-test-revoke-2');
+
+    const sessions = await session!.listActiveSessions(userId);
+    const target = sessions[0].id;
+
+    expect(await session!.revokeSessionById(userId, target)).toBe(true);
+
+    const left = await session!.listActiveSessions(userId);
+    expect(left.length).toBe(1);
+    expect(left[0].id).not.toBe(target);
   });
 });

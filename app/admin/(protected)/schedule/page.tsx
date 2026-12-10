@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { DateField } from '@/components/AdminDateTime';
+import { requireUser } from '@/lib/auth/session';
 import AutoRefresh from '@/components/AutoRefresh';
 import { fetchDikidiSchedule } from '@/lib/dikidi/source';
 import { syncDikidiEntriesIfNeeded } from '@/lib/dikidi/sync';
@@ -116,6 +117,10 @@ export default async function SchedulePage({
     error?: string;
   }>;
 }) {
+  // Проверка стоит здесь, а не только в layout: layout и page рендерятся параллельно,
+  // и без неё данные записи уходили в первый HTML ещё до редиректа на /admin/login.
+  await requireUser();
+
   const params = await searchParams;
   const cancelledId = params.cancelled;
   const cancelSync = params.sync;

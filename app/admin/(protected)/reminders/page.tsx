@@ -1,3 +1,4 @@
+import { requireUser } from '@/lib/auth/session';
 import { belarusLongDate, belarusTime } from '@/lib/dikidi/time';
 import { remindersOverview } from '@/lib/notifications/reminders';
 import { resendReminder, runRemindersNow } from '../../actions';
@@ -48,6 +49,8 @@ export default async function RemindersPage({
 }: {
   searchParams: Promise<{ resent?: string; error?: string }>;
 }) {
+  await requireUser();
+
   const params = await searchParams;
   const overview = await remindersOverview();
   const lastRun = overview.runs[0] ?? null;

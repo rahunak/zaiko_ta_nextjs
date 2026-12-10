@@ -1,3 +1,4 @@
+import { requireUser } from '@/lib/auth/session';
 import { query } from '@/lib/db';
 import { moveServiceAction } from './actions';
 
@@ -10,6 +11,8 @@ type ServiceRow = {
 };
 
 export default async function AdminServicesPage() {
+  await requireUser();
+
   const { rows: services } = await query<ServiceRow>(
     `select id, name, price, duration_min, is_active
        from services

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { DateField, TimeField } from '@/components/AdminDateTime';
+import { requireUser } from '@/lib/auth/session';
 import { query } from '@/lib/db';
 import { belarusTime, todayBelarus } from '@/lib/dikidi/time';
 import { cancelAppointment, createAppointment } from '../../actions';
@@ -85,6 +86,8 @@ export default async function AdminBookingPage({
     error?: string;
   }>;
 }) {
+  await requireUser();
+
   const { created, updated, cancelled, sync, error } = await searchParams;
 
   const cookieStore = await cookies();

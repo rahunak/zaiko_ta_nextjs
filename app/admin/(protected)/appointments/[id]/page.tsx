@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { DateField, TimeField } from '@/components/AdminDateTime';
+import { requireUser } from '@/lib/auth/session';
 import { query } from '@/lib/db';
 import { belarusDateKey, belarusTime } from '@/lib/dikidi/time';
 import { cancelAppointment, updateAppointment } from '../../../actions';
@@ -48,6 +49,8 @@ export default async function EditAppointmentPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ error?: string }>;
 }) {
+  await requireUser();
+
   const { id } = await params;
   const { error } = await searchParams;
   const appointmentId = Number(id);

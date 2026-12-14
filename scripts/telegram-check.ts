@@ -165,22 +165,22 @@ async function checkBots(): Promise<void> {
     report('fail', 'getMe админского бота не прошёл — токен неверный или отозван', me.description);
   }
 
-  // Вебхук админскому боту не нужен: он только отправляет сообщения. Если он там
-  // стоит, /start мастера уходит в обработчик клиентского бота — это частая ошибка
-  // при настройке двух ботов, поэтому проверяем явно.
+  // Вебхук админскому боту нужен: он присылает мастеру кнопки «Подтвердить/Отклонить»
+  // заявки из AI-чата, а нажатие кнопки Telegram отдаёт только через вебхук. Без него
+  // кнопки не работают и заявка висит в ожидании до решения в админке.
   const adminInfo = await telegram(admin, 'getWebhookInfo');
   if (!adminInfo.ok) {
     report('warn', 'getWebhookInfo админского бота не прошёл', adminInfo.description);
   } else {
     const hook = adminInfo.result as { url?: string; pending_update_count?: number };
     report(
-      hook.url ? 'fail' : 'ok',
+      hook.url ? 'ok' : 'fail',
       hook.url
         ? `На админском боте стоит вебхук: ${hook.url}`
-        : 'На админском боте вебхука нет (так и должно быть)',
+        : 'На админском боте нет вебхука — кнопки «Подтвердить/Отклонить» в уведомлении не работают',
       hook.url
-        ? 'Снимите его: curl "https://api.telegram.org/bot<токен zaiko_ta_admin_bot>/deleteWebhook"'
-        : undefined,
+        ? undefined
+        : 'Поставьте его: curl "https://api.telegram.org/bot<токен zaiko_ta_admin_bot>/setWebhook?url=https://zaiko.by/api/telegram/webhook&secret_token=<TELEGRAM_CLIENT_WEBHOOK_SECRET>"',
     );
     if (hook.pending_update_count && hook.pending_update_count > 0) {
       report('warn', `Админский бот: ${hook.pending_update_count} необработанных апдейтов`);

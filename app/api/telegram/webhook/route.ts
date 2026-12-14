@@ -20,13 +20,19 @@ import { belarusLongDate, belarusTime } from '@/lib/dikidi/time';
  * с deep-link `?start=<token>` и жмёт /start. Здесь мы привязываем chat_id к записи
  * и отвечаем подтверждением; напоминание за CLIENT_REMINDER_HOURS до визита отправит планировщик.
  *
- * Вебхук ставится на бота напоминаний клиентам (zaiko_ta_bot), а не на админского:
- * админский бот только пишет мастеру по его chat_id, ему вебхук не нужен.
+ * Вебхук нужен **обоим** ботам: клиентскому (напоминания) и админскому.
+ * Админский бот присылает мастеру кнопки «Подтвердить/Отклонить» заявки из AI-чата,
+ * а нажатие кнопки Telegram отдаёт только через вебхук. Без вебхука на админском боте
+ * кнопки не работают, и заявка остаётся `pending` до решения в админке.
  *
  * Настройка (один раз, после деплоя):
  *   TELEGRAM_CLIENT_BOT_TOKEN, TELEGRAM_CLIENT_BOT_USERNAME,
- *   TELEGRAM_CLIENT_WEBHOOK_SECRET
+ *   TELEGRAM_CLIENT_WEBHOOK_SECRET, TELEGRAM_MASTER_BOT_TOKEN, TELEGRAM_MASTER_CHAT_ID
  *   curl "https://api.telegram.org/bot<токен zaiko_ta_bot>/setWebhook?url=https://zaiko.by/api/telegram/webhook&secret_token=<secret>"
+ *   curl "https://api.telegram.org/bot<токен zaiko_ta_admin_bot>/setWebhook?url=https://zaiko.by/api/telegram/webhook&secret_token=<secret>"
+ *
+ * Секрет у обоих вебхуков один и тот же (TELEGRAM_CLIENT_WEBHOOK_SECRET): адрес один,
+ * поэтому маршрут различает ботов только проверкой chat_id мастера.
  */
 
 type TelegramUpdate = {

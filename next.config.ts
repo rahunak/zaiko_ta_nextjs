@@ -34,7 +34,16 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    // Служебные файлы (favicon с хешем Turbopack и шрифты из /_next/static/media)
+    // Google сканирует как отдельные URL и держит в отчёте «Просканирована,
+    // но пока не проиндексирована». В поиске они не нужны: файлы остаются
+    // доступны браузеру и Googlebot для рендеринга, но не индексируются.
+    const noindex = [{ key: "X-Robots-Tag", value: "noindex" }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      { source: "/favicon.ico", headers: noindex },
+      { source: "/_next/static/media/:path*", headers: noindex },
+    ];
   },
 };
 

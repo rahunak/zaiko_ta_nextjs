@@ -84,6 +84,18 @@ export function Footer({ phone, phoneDisplay, telegramUrl, whatsappUrl, viberUrl
           </div>
           <a href="/privacy" className="hover:text-white transition-all duration-200 hover:underline">Согласие на обработку данных</a>
         </div>
+
+        <p className="mt-4 text-xs text-center sm:text-left" style={{ color: "#5A4E52" }}>
+          Сделано{" "}
+          <a
+            href="https://evgeny-zaiko.by/?utm_source=zaiko.by"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="whitespace-nowrap underline underline-offset-2 transition-colors hover:text-white"
+          >
+            evgeny-zaiko.by
+          </a>
+        </p>
       </div>
     </footer>
   )

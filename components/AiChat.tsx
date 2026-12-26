@@ -21,6 +21,14 @@ type ChatSegment = { text: string; send: string | null };
 /** Кнопки «да/нет» под карточкой подтверждения — тоже с сервера. */
 type ChatSuggestion = { label: string; send: string };
 
+type ChatGreetingService = { name: string; price: string; duration: string };
+type ChatGreetingLayout = {
+  paragraphs: string[];
+  services: ChatGreetingService[];
+  visible_count: number;
+  more_label: string | null;
+};
+
 type ChatMessage = {
   id: string;
   direction: 'in' | 'out';
@@ -39,9 +47,6 @@ const POLL_INTERVAL_MS = 2_500;
 const REPLY_TIMEOUT_MS = 30_000;
 const HISTORY_PAGE_SIZE = 20;
 export const OPEN_EVENT = 'ai-chat:open';
-
-const CHAT_NOTICE =
-  'Отвечает ИИ-администратор. Сообщения обрабатываются, чтобы ответить на ваш вопрос.';
 
 const BOT_DISABLED_NOTICE =
   'Бот отключён, но вы можете оставить сообщение, мастер обязательно увидит его.';
@@ -98,6 +103,68 @@ function MessageText({
           <span key={index}>{text}</span>
         );
       })}
+    </>
+  );
+}
+
+/**
+ * Структурированное приветствие: абзацы и прайс строками. Название услуги — кнопка,
+ * цена и длительность — справа мелким шрифтом. Длинный список раскрывается кнопкой.
+ */
+function GreetingServices({
+  layout,
+  expanded,
+  onToggle,
+  onSend,
+}: {
+  layout: ChatGreetingLayout;
+  expanded: boolean;
+  onToggle: () => void;
+  onSend: (value: string) => void;
+}): React.ReactElement {
+  const limit = Math.max(1, Math.trunc(layout.visible_count) || 1);
+  const visible = expanded ? layout.services : layout.services.slice(0, limit);
+  const hasMore = layout.services.length > limit;
+
+  return (
+    <>
+      {layout.paragraphs.map((line, index) => (
+        <p key={index} className={index === 0 ? undefined : 'mt-1'}>
+          {line}
+        </p>
+      ))}
+      {visible.length > 0 ? (
+        <ul className="mt-2">
+          {visible.map((service) => (
+            <li
+              key={service.name}
+              className="border-t border-border first:border-t-0"
+            >
+              <button
+                type="button"
+                onClick={() => onSend(service.name)}
+                className="flex w-full items-baseline justify-between gap-2 py-1.5 text-left"
+              >
+                <span className="font-medium text-rose-dark underline decoration-dotted underline-offset-2 transition hover:opacity-70">
+                  {service.name}
+                </span>
+                <span className="shrink-0 text-[11px] whitespace-nowrap text-muted">
+                  {service.price} · {service.duration}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {hasMore && layout.more_label ? (
+        <button
+          type="button"
+          onClick={onToggle}
+          className="mt-1.5 text-[11px] text-muted underline underline-offset-2 hover:text-charcoal"
+        >
+          {expanded ? 'Свернуть' : layout.more_label}
+        </button>
+      ) : null}
     </>
   );
 }
@@ -164,6 +231,8 @@ export default function AiChat() {
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [greeting, setGreeting] = useState<string | null>(null);
   const [greetingSegments, setGreetingSegments] = useState<ChatSegment[] | undefined>();
+  const [greetingLayout, setGreetingLayout] = useState<ChatGreetingLayout | null>(null);
+  const [showAllServices, setShowAllServices] = useState(false);
   const [hasHistory, setHasHistory] = useState(false);
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -251,6 +320,7 @@ export default function AiChat() {
 
     const payload = (await response.json()) as {
       greeting?: string | null;
+      greeting_layout?: ChatGreetingLayout;
       greeting_segments?: ChatSegment[];
       cursor?: string;
       has_history?: boolean;
@@ -259,6 +329,9 @@ export default function AiChat() {
 
     if (typeof payload.greeting === 'string') {
       setGreeting(payload.greeting);
+    }
+    if (payload.greeting_layout && Array.isArray(payload.greeting_layout.paragraphs)) {
+      setGreetingLayout(payload.greeting_layout);
     }
     if (Array.isArray(payload.greeting_segments)) {
       setGreetingSegments(payload.greeting_segments);
@@ -489,22 +562,32 @@ export default function AiChat() {
           <p className="text-sm font-semibold">AI-администратор</p>
           <p className="text-xs text-white/80">zaiko.by</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setOpen(false)}
-          aria-label="Закрыть чат"
-          className="rounded px-2 py-1 text-lg leading-none hover:bg-white/15"
-        >
-          ×
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void send('Позовите мастера')}
+            title="Если нужен человек — сообщение увидит мастер"
+            disabled={sending}
+            className="rounded-lg border border-white/50 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-white hover:bg-white/15 disabled:opacity-50"
+          >
+            Позвать мастера
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label="Закрыть чат"
+            className="rounded px-2 py-1 text-lg leading-none hover:bg-white/15"
+          >
+            ×
+          </button>
+        </div>
       </header>
 
-      <p className="border-b border-border bg-cream px-4 py-2 text-xs text-muted">
-        {botEnabled ? CHAT_NOTICE : BOT_DISABLED_NOTICE}{' '}
-        <a className="underline" href="/privacy">
-          Как обрабатываются данные
-        </a>
-      </p>
+      {!botEnabled ? (
+        <p className="border-b border-border bg-cream px-4 py-2 text-xs text-muted">
+          {BOT_DISABLED_NOTICE}
+        </p>
+      ) : null}
 
       <div
         ref={messagesBox}
@@ -526,15 +609,22 @@ export default function AiChat() {
         ) : null}
 
         <div className="mr-6 rounded-2xl rounded-bl-sm bg-rose-light px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-charcoal">
-          <MessageText
-            body={
-              botEnabled
-                ? (greeting ?? 'Напишите вопрос — отвечу в течение нескольких секунд.')
-                : BOT_DISABLED_NOTICE
-            }
-            segments={botEnabled ? greetingSegments : undefined}
-            onSend={(value) => void send(value)}
-          />
+          {!botEnabled ? (
+            <MessageText body={BOT_DISABLED_NOTICE} onSend={(value) => void send(value)} />
+          ) : greetingLayout ? (
+            <GreetingServices
+              layout={greetingLayout}
+              expanded={showAllServices}
+              onToggle={() => setShowAllServices((value) => !value)}
+              onSend={(value) => void send(value)}
+            />
+          ) : (
+            <MessageText
+              body={greeting ?? 'Напишите вопрос — отвечу в течение нескольких секунд.'}
+              segments={greetingSegments}
+              onSend={(value) => void send(value)}
+            />
+          )}
         </div>
 
         {history.map((message) => (
@@ -563,18 +653,6 @@ export default function AiChat() {
           {error}
         </p>
       ) : null}
-
-      <div className="px-3 pb-1">
-        <button
-          type="button"
-          onClick={() => void send('Позовите мастера')}
-          title="Если нужен человек — сообщение увидит мастер"
-          disabled={sending}
-          className="w-full rounded-lg border border-rose-dark px-3 py-2 text-xs font-medium text-rose-dark disabled:opacity-50"
-        >
-          Позвать мастера
-        </button>
-      </div>
 
       <form
         className="flex items-end gap-2 border-t border-border p-3"

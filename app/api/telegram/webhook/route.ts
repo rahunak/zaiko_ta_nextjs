@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import {
   answerTelegramCallback,
+  editTelegramMessage,
   isMasterChat,
   sendTelegramToChat,
   readEnv,
@@ -44,12 +45,45 @@ type TelegramUpdate = {
   callback_query?: {
     id?: string;
     data?: string;
-    message?: { chat?: { id?: number | string } };
+    message?: {
+      message_id?: number;
+      text?: string;
+      chat?: { id?: number | string };
+    };
   };
 };
 
 /** `aiconf:<id>:ok|no` — кнопки в уведомлении о заявке из AI-чата. */
 const AI_CONFIRM_PATTERN = /^aiconf:(\d{1,18}):(ok|no)$/;
+const NOTE_CONFIRMED = '✅ Принято';
+const NOTE_DECLINED = '❌ Отклонено, окно освобождено';
+
+/** Итог решения дописывается один раз: повторный тап не дублирует приписку. */
+function appendDecisionNote(text: string, note: string): string {
+  if (text.includes(note)) {
+    return text;
+  }
+  return text ? `${text}\n\n${note}` : note;
+}
+
+/** Текущее состояние заявки нужно, когда мастер тапнул кнопку уже обработанной заявки. */
+async function currentDecisionNote(appointmentId: number): Promise<string> {
+  const { rows } = await query<{ ai_confirmation: string | null; cancelled_at: Date | null }>(
+    'select ai_confirmation, cancelled_at from appointments where id = $1',
+    [appointmentId],
+  );
+  const row = rows[0];
+  if (!row) {
+    return 'Заявка не найдена';
+  }
+  if (row.ai_confirmation === 'confirmed' && !row.cancelled_at) {
+    return NOTE_CONFIRMED;
+  }
+  if (row.ai_confirmation === 'declined' || row.cancelled_at) {
+    return NOTE_DECLINED;
+  }
+  return 'Заявка уже обработана';
+}
 
 /**
  * Решение мастера по заявке из AI-чата. Право менять запись даёт только chat_id
@@ -98,6 +132,21 @@ async function handleAiConfirmation(query_: NonNullable<TelegramUpdate['callback
       : 'Заявка уже обработана';
 
     if (callbackId) await answerTelegramCallback(callbackId, message);
+
+    const messageId = query_.message?.message_id;
+    const originalText = query_.message?.text ?? '';
+    const note = handled
+      ? confirm
+        ? NOTE_CONFIRMED
+        : NOTE_DECLINED
+      : await currentDecisionNote(appointmentId);
+    await editTelegramMessage(
+      chatId,
+      messageId,
+      appendDecisionNote(originalText, note),
+      { inline_keyboard: [] },
+    );
+
     return NextResponse.json({ ok: true, handled, decision: confirm ? 'confirmed' : 'declined' });
   } catch {
     if (callbackId) await answerTelegramCallback(callbackId, 'Не получилось, попробуйте ещё раз');

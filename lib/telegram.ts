@@ -313,6 +313,41 @@ export async function answerTelegramCallback(
 }
 
 /**
+ * Правка уже отправленного сообщения мастера (например, после нажатия кнопки
+ * заявки): к тексту добавляется итог решения, а кнопки убираются пустой клавиатурой.
+ * Никогда не бросает: решение уже записано в базу, правка сообщения — UX.
+ */
+export async function editTelegramMessage(
+  chatId: string | number | undefined,
+  messageId: number | undefined,
+  text: string,
+  replyMarkup?: unknown,
+): Promise<boolean> {
+  const token = masterBotToken();
+  if (!token || chatId === undefined || chatId === null || !messageId) {
+    return false;
+  }
+
+  try {
+    const response = await fetch(`${TELEGRAM_API}/bot${token}/editMessageText`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: messageId,
+        text: escapeHtml(text),
+        parse_mode: 'HTML',
+        ...(replyMarkup !== undefined ? { reply_markup: replyMarkup } : {}),
+      }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Имя бота для deep-link «напоминание в Telegram».
  * Переменная окружения важнее константы: имя бота публично, но при смене бота
  * достаточно поправить env, не пересобирая код.

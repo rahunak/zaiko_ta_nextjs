@@ -126,6 +126,80 @@ export default async function AvailabilityPage({
         </div>
       ) : null}
 
+      {/* Расписание по умолчанию */}
+      <section className="rounded-2xl border border-border bg-white p-4 shadow-sm sm:p-5">
+        <h2 className="font-display text-lg">Расписание по умолчанию</h2>
+        <p className="mt-1 text-sm text-muted">
+          Применяется ко всем дням, для которых не задано отдельное переопределение.
+        </p>
+
+        <form action={saveDefaultSchedule} className="mt-4 space-y-4">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="isWorking" defaultChecked={def.is_working} />
+            <span>Мастер работает в этот день</span>
+          </label>
+
+          <div>
+            <span className="mb-1 block text-sm font-medium">Рабочие дни недели</span>
+            <div className="flex flex-wrap gap-x-3 gap-y-2">
+              {WEEKDAYS.map((wd) => (
+                <label key={wd.v} className="flex items-center gap-1 text-sm">
+                  <input
+                    type="checkbox"
+                    name="workingDays"
+                    value={wd.v}
+                    defaultChecked={def.working_days?.includes(wd.v)}
+                  />
+                  {wd.label}
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium">Начало</span>
+              <TimeField
+                name="workStart"
+                defaultValue={timeValue(def.work_start)}
+                className="w-full rounded-lg border border-border bg-white px-3 py-2"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium">Окончание</span>
+              <TimeField
+                name="workEnd"
+                defaultValue={timeValue(def.work_end)}
+                className="w-full rounded-lg border border-border bg-white px-3 py-2"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium">Перерыв с</span>
+              <TimeField
+                name="breakStart"
+                defaultValue={timeValue(def.break_start)}
+                className="w-full rounded-lg border border-border bg-white px-3 py-2"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium">Перерыв до</span>
+              <TimeField
+                name="breakEnd"
+                defaultValue={timeValue(def.break_end)}
+                className="w-full rounded-lg border border-border bg-white px-3 py-2"
+              />
+            </label>
+          </div>
+
+          <button
+            type="submit"
+            className="min-h-10 w-full rounded-lg bg-rose-dark px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 sm:w-auto"
+          >
+            Сохранить по умолчанию
+          </button>
+        </form>
+      </section>
+
       {/* Переопределение конкретного дня */}
       <section className="rounded-2xl border border-border bg-white p-4 shadow-sm sm:p-5">
         <h2 className="font-display text-lg">День-исключение</h2>
@@ -200,80 +274,6 @@ export default async function AvailabilityPage({
             className="min-h-10 w-full rounded-lg bg-rose-dark px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 sm:w-auto"
           >
             Сохранить день
-          </button>
-        </form>
-      </section>
-
-      {/* Расписание по умолчанию */}
-      <section className="rounded-2xl border border-border bg-white p-4 shadow-sm sm:p-5">
-        <h2 className="font-display text-lg">Расписание по умолчанию</h2>
-        <p className="mt-1 text-sm text-muted">
-          Применяется ко всем дням, для которых не задано отдельное переопределение.
-        </p>
-
-        <form action={saveDefaultSchedule} className="mt-4 space-y-4">
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="isWorking" defaultChecked={def.is_working} />
-            <span>Мастер работает в этот день</span>
-          </label>
-
-          <div>
-            <span className="mb-1 block text-sm font-medium">Рабочие дни недели</span>
-            <div className="flex flex-wrap gap-x-3 gap-y-2">
-              {WEEKDAYS.map((wd) => (
-                <label key={wd.v} className="flex items-center gap-1 text-sm">
-                  <input
-                    type="checkbox"
-                    name="workingDays"
-                    value={wd.v}
-                    defaultChecked={def.working_days?.includes(wd.v)}
-                  />
-                  {wd.label}
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <label className="block text-sm">
-              <span className="mb-1 block font-medium">Начало</span>
-              <TimeField
-                name="workStart"
-                defaultValue={timeValue(def.work_start)}
-                className="w-full rounded-lg border border-border bg-white px-3 py-2"
-              />
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block font-medium">Окончание</span>
-              <TimeField
-                name="workEnd"
-                defaultValue={timeValue(def.work_end)}
-                className="w-full rounded-lg border border-border bg-white px-3 py-2"
-              />
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block font-medium">Перерыв с</span>
-              <TimeField
-                name="breakStart"
-                defaultValue={timeValue(def.break_start)}
-                className="w-full rounded-lg border border-border bg-white px-3 py-2"
-              />
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block font-medium">Перерыв до</span>
-              <TimeField
-                name="breakEnd"
-                defaultValue={timeValue(def.break_end)}
-                className="w-full rounded-lg border border-border bg-white px-3 py-2"
-              />
-            </label>
-          </div>
-
-          <button
-            type="submit"
-            className="min-h-10 w-full rounded-lg bg-rose-dark px-4 py-2 text-sm font-medium text-white transition hover:opacity-90 sm:w-auto"
-          >
-            Сохранить по умолчанию
           </button>
         </form>
       </section>

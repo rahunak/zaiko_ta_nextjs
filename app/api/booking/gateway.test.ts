@@ -42,10 +42,64 @@ function isLocalDatabaseUrl(raw: string): boolean {
 
 const HAS_LOCAL_DB = isLocalDatabaseUrl(TEST_URL);
 
+/** Записи журнала DIKIDI, которые отдаёт локальная заглушка (без сети и прода). */
+type FakeDikidiRecord = {
+  id: string;
+  date: string;
+  begin: string;
+  end: string;
+  services: string[];
+};
+
+let fakeDikidiRecords: FakeDikidiRecord[] = [];
+
+function fakeJournalPayload(): unknown {
+  const records: Record<string, Record<string, Record<string, unknown>>> = {};
+
+  for (const record of fakeDikidiRecords) {
+    const byDate = (records['3834316'] ??= {});
+    const byRecord = (byDate[record.date] ??= {});
+    byRecord[record.id] = {
+      id: record.id,
+      begin: record.begin,
+      end: record.end,
+      date: record.date,
+      info: {
+        client_name: 'Клиент DIKIDI',
+        services_title: record.services,
+        services: record.services.map((title) => ({ title, cost: '50' })),
+        duration: '45',
+      },
+    };
+  }
+
+  return { master: { records } };
+}
+
+let fakeDikidi: ReturnType<typeof Bun.serve> | null = null;
+
 // `lib/db` читает DATABASE_URL при импорте, поэтому env ставится до импорта роутов.
+// DIKIDI подменяется локальной заглушкой: тест не должен ходить в боевой кабинет.
 if (HAS_LOCAL_DB) {
+  fakeDikidi = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      if (request.method === 'POST' && url.pathname.includes('/journal/api')) {
+        return Response.json(fakeJournalPayload());
+      }
+      return new Response('<html></html>', {
+        headers: { 'content-type': 'text/html' },
+      });
+    },
+  });
+
   process.env.DATABASE_URL = TEST_URL;
   process.env.BOOKING_API_TOKEN = TOKEN;
+  process.env.DIKIDI_TRANSPORT = 'http';
+  process.env.DIKIDI_TOKEN = 'gateway-test-token';
+  process.env.DIKIDI_COOKIES = 'token=gateway-test-token';
+  process.env.DIKIDI_BASE_URL = fakeDikidi.url.origin;
 }
 
 const createRoute = HAS_LOCAL_DB ? await import('./route') : null;
@@ -172,6 +226,17 @@ describe.skipIf(!HAS_LOCAL_DB)('шлюз записи zaiko.by', () => {
                 work_end = '20:00'`,
       [dateKey],
     );
+
+    // Запись есть только в журнале DIKIDI: в локальной appointments её нет.
+    fakeDikidiRecords = [
+      {
+        id: 'gateway-dikidi-1',
+        date: dateKey,
+        begin: `${dateKey} 15:00:00`,
+        end: `${dateKey} 15:45:00`,
+        services: ['Ламинирование ресниц'],
+      },
+    ];
   });
 
   afterAll(async () => {
@@ -184,6 +249,7 @@ describe.skipIf(!HAS_LOCAL_DB)('шлюз записи zaiko.by', () => {
     await admin.query('delete from services where name = $1', [serviceName]);
     await admin.query('delete from master_schedule_overrides where date = $1', [dateKey]);
     await admin.end();
+    fakeDikidi?.stop(true);
   });
 
   describe('POST /api/booking', () => {
@@ -241,6 +307,18 @@ describe.skipIf(!HAS_LOCAL_DB)('шлюз записи zaiko.by', () => {
       expect(status).toBe(409);
       expect((body as unknown as { error: string }).error).toBe('slot_unavailable');
       expect(await countByRef(takenRef)).toBe(0);
+    });
+
+    it('время, занятое только в DIKIDI, отдаёт 409 и не создаёт запись', async () => {
+      const dikidiRef = 'ai-88888888-8888-4888-8888-888888888888';
+
+      const { status, body } = await postBooking(
+        payload({ externalRef: dikidiRef, time: '15:00', clientName: 'Поверх DIKIDI' }),
+      );
+
+      expect(status).toBe(409);
+      expect((body as unknown as { error: string }).error).toBe('slot_unavailable');
+      expect(await countByRef(dikidiRef)).toBe(0);
     });
 
     it('неизвестная услуга — 404 и запись не создаётся', async () => {
@@ -320,6 +398,19 @@ describe.skipIf(!HAS_LOCAL_DB)('шлюз записи zaiko.by', () => {
       expect(times).not.toContain('10:45');
       expect(times).toContain('11:00');
       expect(times).toContain('09:00');
+    });
+
+    it('не отдаёт время, занятое только в DIKIDI', async () => {
+      const { status, body } = await getSlots(
+        `serviceName=${encodeURIComponent(serviceName)}&from=${dateKey}&to=${dateKey}`,
+      );
+
+      expect(status).toBe(200);
+      const times = body.slots.map((slot) => slot.time);
+      // Запись 15:00–15:45 есть только в журнале DIKIDI, в appointments её нет.
+      expect(times).not.toContain('15:00');
+      expect(times).toContain('14:15');
+      expect(times).toContain('16:00');
     });
 
     it('без названия услуги принимает durationMin', async () => {

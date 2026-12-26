@@ -1,9 +1,10 @@
 /**
  * Локальное расписание мастера и доступные слоты для онлайн-записи.
  *
- * Источник истины для /book: таблицы master_schedule_default и master_schedule_overrides.
- * DIKIDI остаётся дополнительной проверкой при отправке, но доступность слотов
- * определяется именно этими таблицами и уже существующими записями в appointments.
+ * Окно работы берётся из таблиц master_schedule_default / master_schedule_overrides.
+ * Занятость — из локальной `appointments` плюс живой журнал DIKIDI: локальная таблица
+ * догоняет журнал только после синхронизации из админки, и без журнала слоты
+ * предлагали занятое время.
  */
 import { query } from '@/lib/db';
 import { getAppSettings } from '@/lib/settings';
@@ -14,6 +15,7 @@ import {
   toBelarusDate,
   todayBelarus,
 } from '@/lib/dikidi/time';
+import { fetchDikidiBusyRange, type DikidiBusyInterval } from '@/lib/dikidi/source';
 
 export type WorkingWindow = {
   workStart: number; // минуты от полуночи
@@ -200,6 +202,31 @@ async function getAppointmentsForDate(dateKey: string): Promise<AppointmentRow[]
   return rows;
 }
 
+/** Занятые интервалы журнала DIKIDI, сгруппированные по дате (Минск). */
+async function getDikidiBusyByDate(
+  fromKey: string,
+  toKey: string,
+): Promise<Map<string, DikidiBusyInterval[]>> {
+  const byDate = new Map<string, DikidiBusyInterval[]>();
+  let intervals: DikidiBusyInterval[] = [];
+
+  try {
+    intervals = await fetchDikidiBusyRange(fromKey, toKey);
+  } catch {
+    // Журнал недоступен — работаем по локальной БД.
+  }
+
+  for (const interval of intervals) {
+    const dateKey = belarusDateKey(interval.starts_at);
+    if (dateKey < fromKey || dateKey > toKey) continue;
+    const list = byDate.get(dateKey) ?? [];
+    list.push(interval);
+    byDate.set(dateKey, list);
+  }
+
+  return byDate;
+}
+
 export function generateSlots(
   window: WorkingWindow,
   durationMin: number,
@@ -289,9 +316,13 @@ export async function getAvailableSlots(
   const window = await getWorkingWindow(dateKey);
   if (!window) return [];
 
-  const settings = await getAppSettings();
-  const appointments = await getAppointmentsForDate(dateKey);
-  const slots = generateSlots(window, durationMin, appointments, settings.buffer_min);
+  const [settings, appointments, dikidiByDate] = await Promise.all([
+    getAppSettings(),
+    getAppointmentsForDate(dateKey),
+    getDikidiBusyByDate(dateKey, dateKey),
+  ]);
+  const busy = [...appointments, ...(dikidiByDate.get(dateKey) ?? [])];
+  const slots = generateSlots(window, durationMin, busy, settings.buffer_min);
 
   return filterByLeadTime(slots, dateKey, settings.min_lead_hours * 60);
 }
@@ -328,15 +359,17 @@ export async function getAvailableDates(
   const overrides = await getOverridesInRange(today, addDays(today, days - 1));
   const settings = await getAppSettings();
   const leadMinutes = settings.min_lead_hours * 60;
+  const dikidiByDate = await getDikidiBusyByDate(today, addDays(today, days - 1));
 
   for (let i = 0; i < days; i++) {
     const dateKey = addDays(today, i);
     const window = computeWorkingWindow(def, overrides.get(dateKey) ?? null, dateKey);
     if (!window) continue;
 
-    const dayAppointments = allAppointments.filter(
-      (a) => belarusDateKey(a.starts_at) === dateKey,
-    );
+    const dayAppointments = [
+      ...allAppointments.filter((a) => belarusDateKey(a.starts_at) === dateKey),
+      ...(dikidiByDate.get(dateKey) ?? []),
+    ];
     const slots = filterByLeadTime(
       generateSlots(window, durationMin, dayAppointments, settings.buffer_min),
       dateKey,
@@ -380,14 +413,16 @@ export async function getSlotsInRange(
   }
 
   const result: Array<{ date: string; time: string }> = [];
+  const dikidiByDate = await getDikidiBusyByDate(fromKey, toKey);
 
   for (let dateKey = fromKey; dateKey <= toKey; dateKey = addDays(dateKey, 1)) {
     const window = computeWorkingWindow(def, overrides.get(dateKey) ?? null, dateKey);
     if (!window) continue;
 
-    const dayAppointments = allAppointments.filter(
-      (a) => belarusDateKey(a.starts_at) === dateKey,
-    );
+    const dayAppointments = [
+      ...allAppointments.filter((a) => belarusDateKey(a.starts_at) === dateKey),
+      ...(dikidiByDate.get(dateKey) ?? []),
+    ];
     const slots = filterByLeadTime(
       generateSlots(window, durationMin, dayAppointments, settings.buffer_min),
       dateKey,

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { syncDikidiOnTick } from '@/lib/dikidi/sync';
 import { runDispatch, normalizeSource } from '@/lib/notifications/reminders';
 import { readEnv } from '@/lib/telegram';
 
@@ -27,7 +28,9 @@ export async function handleCronDispatch(request: Request): Promise<NextResponse
 
   try {
     const summary = await runDispatch({ source });
-    return NextResponse.json({ ok: true, ...summary });
+    // Журнал DIKIDI обновляем после напоминаний: сбой DIKIDI не должен ломать тик.
+    const dikidi = await syncDikidiOnTick();
+    return NextResponse.json({ ok: true, ...summary, dikidi });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error('[cron] тик напоминаний упал:', message);

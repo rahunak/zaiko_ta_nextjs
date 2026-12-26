@@ -102,6 +102,55 @@ export async function syncDikidiOnLogin(): Promise<void> {
   }
 }
 
+/** Как часто фоновый тик может запускать синхронизацию. */
+export const DIKIDI_TICK_SYNC_INTERVAL_MS = 4 * 60_000;
+
+/** На сколько дней вперёд синхронизирует фоновый тик. */
+export const DIKIDI_TICK_SYNC_DAYS = 7;
+
+export type DikidiTickSyncResult = 'synced' | 'skipped' | 'failed';
+
+/**
+ * Синхронизация журнала DIKIDI из cron-тика напоминаний.
+ *
+ * Раньше журнал зеркалился только при входе в админку и открытии /admin/schedule.
+ * Тик обновляет локальную копию на ближайшие дни, чтобы админка и `appointments`
+ * не отставали от кабинета мастера. Ошибка DIKIDI не должна ломать тик напоминаний:
+ * функция не бросает, а возвращает `'failed'`.
+ */
+export async function syncDikidiOnTick(
+  options: { days?: number; now?: number } = {},
+): Promise<DikidiTickSyncResult> {
+  try {
+    const now = options.now ?? Date.now();
+    const state = await getSyncState();
+    const lastSyncAt = state?.lastSyncAt ? Date.parse(state.lastSyncAt) : 0;
+
+    if (Number.isFinite(lastSyncAt) && lastSyncAt > 0 && now - lastSyncAt < DIKIDI_TICK_SYNC_INTERVAL_MS) {
+      return 'skipped';
+    }
+
+    const today = todayBelarus();
+    const days = options.days ?? DIKIDI_TICK_SYNC_DAYS;
+    // Свежий журнал: кэш в 90 с не нужен, тик и так редкий.
+    const result = await fetchDikidiSchedule(today, addDays(today, days), { fresh: true });
+
+    if (!result.ok) {
+      console.warn('[dikidi-sync] journal unavailable:', result.kind);
+      return 'failed';
+    }
+
+    const synced = await syncDikidiEntriesIfNeeded(result.entries);
+    return synced ? 'synced' : 'skipped';
+  } catch (error) {
+    console.warn(
+      '[dikidi-sync] tick failed:',
+      error instanceof Error ? error.name : 'unknown',
+    );
+    return 'failed';
+  }
+}
+
 export async function syncDikidiEntriesToDb(entries: ScheduleEntry[]): Promise<void> {
   const withId = entries.filter((entry) => Boolean(entry.dikidiId));
   if (withId.length === 0) {

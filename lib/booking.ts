@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { query, withTransaction } from '@/lib/db';
 import { filterByLeadTime, generateSlots, getWorkingWindow } from '@/lib/availability';
 import { getAppSettings } from '@/lib/settings';
+import { fetchDikidiBusyRange, type DikidiBusyInterval } from '@/lib/dikidi/source';
 import { addDays, toBelarusDate } from '@/lib/dikidi/time';
 
 /**
@@ -139,6 +140,18 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
   const window = await getWorkingWindow(input.date);
   const settings = await getAppSettings();
 
+  // Журнал DIKIDI читаем без кэша: локальная `appointments` догоняет его только
+  // при синхронизации, а запись поверх занятого в DIKIDI слота недопустима.
+  // При недоступном журнале работаем по локальной БД (fail-open).
+  let dikidiBusy: DikidiBusyInterval[] = [];
+  if (window) {
+    try {
+      dikidiBusy = await fetchDikidiBusyRange(input.date, input.date, { fresh: true });
+    } catch {
+      dikidiBusy = [];
+    }
+  }
+
   try {
     return await withTransaction(async (client) => {
     // Лок на календарный день: параллельные записи на одну дату выполняются по очереди,
@@ -159,7 +172,7 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
       return { ok: false as const, reason: 'slot_unavailable' as const };
     }
 
-    const busy = await dayAppointments(client, input.date);
+    const busy = [...(await dayAppointments(client, input.date)), ...dikidiBusy];
     // Тот же расчёт, что отдаёт /api/availability: буфер между процедурами
     // и «не раньше чем через N часов».
     const slots = filterByLeadTime(

@@ -2,7 +2,9 @@
 
 import Image from "next/image"
 import { useEffect, useRef, useState } from "react"
-import { OPEN_EVENT } from "@/components/AiChat"
+
+/** Событие открывает окно AI-чата модуля (embed.js слушает его на window). */
+const AI_CHAT_OPEN_EVENT = 'ai-chat:open'
 
 interface ContactsProps {
   phone: string
@@ -99,7 +101,7 @@ export function Contacts({ phone, phoneDisplay, whatsappUrl, viberUrl, telegramU
                 chat.zaiko.by здесь больше не нужна — разговор не покидает сайт. */}
             <button
               type="button"
-              onClick={() => window.dispatchEvent(new Event(OPEN_EVENT))}
+              onClick={() => window.dispatchEvent(new Event(AI_CHAT_OPEN_EVENT))}
               className="flex w-full items-center gap-4 p-5 rounded-2xl text-left transition-all hover:opacity-90"
               style={{ backgroundColor: "#fff", border: "1.5px solid #B8748A" }}
             >

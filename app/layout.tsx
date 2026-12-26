@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Inter, Playfair_Display } from "next/font/google";
 import YandexMetrika from "@/components/YandexMetrika";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
 import PhoneClickTracker from "@/components/PhoneClickTracker";
 import ConversionTracker from "@/components/ConversionTracker";
-import AiChat from "@/components/AiChat";
 import "./globals.css";
+
+// AI-чат модуля (JTBD_llm_module): вся логика диалога в embed.js модуля,
+// сайт только грузит скрипт. Домен сайта должен быть разрешён в модуле.
+const AI_CHAT_SRC = process.env.NEXT_PUBLIC_AI_CHAT_SRC ?? "https://chat.zaiko.by/embed.js";
+const AI_CHAT_WIDGET_KEY = process.env.NEXT_PUBLIC_AI_CHAT_WIDGET_KEY ?? "";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -92,8 +97,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/* Конверсии: WhatsApp/Viber/Telegram/DIKIDI/Instagram → GA4 */}
         {isProduction && <ConversionTracker />}
 
-        {/* AI-администратор: чат поверх страницы, запросы идут в свой /api/web/chat */}
-        <AiChat />
+        {/* AI-администратор: виджет модуля JTBD_llm_module (embed.js) */}
+        <Script
+          id="ai-chat-embed"
+          src={AI_CHAT_SRC}
+          data-tenant={AI_CHAT_WIDGET_KEY || undefined}
+          data-title="AI-администратор"
+          data-subtitle="zaiko.by"
+          data-accent="#8B4A63"
+          data-label="Спросить AI-администратора"
+          strategy="afterInteractive"
+        />
       </body>
     </html>
   );

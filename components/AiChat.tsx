@@ -51,6 +51,40 @@ export const OPEN_EVENT = 'ai-chat:open';
 const BOT_DISABLED_NOTICE =
   'Бот отключён, но вы можете оставить сообщение, мастер обязательно увидит его.';
 
+/** Пометка об ИИ (совпадает с AI_MESSAGE_MARKER в packages/core/src/agent/text.ts). */
+export const AI_MESSAGE_MARKER = 'Сообщение сгенерировано ИИ-администратором.';
+
+/** Отделяет служебную пометку об ИИ от текста ответа: она рисуется мелкой сноской. */
+export function splitAiFootnote(body: string): { text: string; footnote: string | null } {
+  if (!body.endsWith(AI_MESSAGE_MARKER)) {
+    return { text: body, footnote: null };
+  }
+
+  return {
+    text: body.slice(0, -AI_MESSAGE_MARKER.length).replace(/\s+$/, ''),
+    footnote: AI_MESSAGE_MARKER,
+  };
+}
+
+/** Обрезает у сегментов хвост, который уже вынесен в сноску. */
+function trimSegmentsTail(segments: ChatSegment[], cut: number): ChatSegment[] {
+  const result: ChatSegment[] = [];
+  let keep = segments.reduce((sum, segment) => sum + segment.text.length, 0) - cut;
+
+  for (const segment of segments) {
+    if (keep <= 0) {
+      break;
+    }
+    const text = segment.text.slice(0, keep);
+    keep -= segment.text.length;
+    if (text.length > 0) {
+      result.push({ ...segment, text });
+    }
+  }
+
+  return result;
+}
+
 function formatMessageTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
@@ -177,6 +211,13 @@ function MessageBubble({
   onSend: (value: string) => void;
 }) {
   const fromBot = message.direction === 'out';
+  const { text, footnote } = fromBot
+    ? splitAiFootnote(message.body)
+    : { text: message.body, footnote: null };
+  const segments =
+    footnote && message.segments
+      ? trimSegmentsTail(message.segments, message.body.length - text.length)
+      : message.segments;
 
   return (
     <div
@@ -193,11 +234,16 @@ function MessageBubble({
       >
         {/* Кликабельность — только у ответов бота: в своём сообщении это был бы клик по себе. */}
         {fromBot ? (
-          <MessageText body={message.body} segments={message.segments} onSend={onSend} />
+          <MessageText body={text} segments={segments} onSend={onSend} />
         ) : (
-          message.body
+          text
         )}
       </p>
+      {footnote ? (
+        <p className="mt-1.5 text-[11px] leading-snug tracking-[0.01em] text-muted italic">
+          {footnote}
+        </p>
+      ) : null}
       <p
         className={`mt-1 text-right text-[10px] leading-none ${
           fromBot ? 'text-rose-dark/60' : 'text-white/75'

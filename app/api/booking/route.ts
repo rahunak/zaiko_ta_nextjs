@@ -4,6 +4,7 @@ import { parseBookingPayload } from '@/lib/booking-api/validation';
 import { createBooking } from '@/lib/booking';
 import { query } from '@/lib/db';
 import { notifyMasterAboutBooking } from '@/lib/notifications/booking';
+import { botUsername } from '@/lib/telegram';
 import { toBelarusDate } from '@/lib/dikidi/time';
 
 export const dynamic = 'force-dynamic';
@@ -15,13 +16,14 @@ type AppointmentResponse = {
   service_name: string;
   duration_min: number;
   price: string;
+  client_token: string | null;
 };
 
 async function loadAppointment(id: number): Promise<AppointmentResponse | null> {
   // `ends_at` в таблице нет: конец визита — это starts_at + duration_min.
   const { rows } = await query<AppointmentResponse>(
     `select id, starts_at, starts_at + make_interval(mins => duration_min) as ends_at,
-            service_name, duration_min, price
+            service_name, duration_min, price, client_token
        from appointments
       where id = $1`,
     [id],
@@ -99,6 +101,14 @@ export async function POST(request: Request): Promise<NextResponse> {
       });
     }
 
+    // Ссылка на бота напоминаний: по `client_token` вебхук бота привяжет чат
+    // клиента к записи. Без имени бота поле не отдаём, чтобы не слать битую ссылку.
+    const botName = botUsername();
+    const telegramUrl =
+      botName && appointment.client_token
+        ? `https://t.me/${botName}?start=${appointment.client_token}`
+        : undefined;
+
     return jsonOk(
       {
         ok: true,
@@ -107,6 +117,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         endsAt: new Date(appointment.ends_at).toISOString(),
         serviceName: appointment.service_name,
         durationMin: appointment.duration_min,
+        ...(telegramUrl ? { telegramUrl } : {}),
       },
       result.existing ? 200 : 201,
     );

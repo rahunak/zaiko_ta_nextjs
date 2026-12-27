@@ -52,6 +52,7 @@ type BookedAppointment = {
 
 type BookSearchParams = {
   booked?: string;
+  token?: string;
   error?: string;
   name?: string;
   phone?: string;
@@ -80,6 +81,7 @@ export default async function BookPage({
   );
 
   const bookedId = params.booked;
+  const bookedToken = one(params.token);
   const botName = botUsername();
   const errorCode = one(params.error) || null;
   const errorMessage = errorCode ? (ERRORS[errorCode] ?? errorCode) : null;
@@ -87,13 +89,19 @@ export default async function BookPage({
   // Детали только что созданной записи: клиент должен видеть, куда и на что он записался,
   // а не только номер. Без них он звонит уточнять.
   let booked: BookedAppointment | null = null;
-  if (bookedId && /^\d+$/.test(bookedId)) {
+  // Детали показываем только по паре id + случайный client_token: по одному
+  // числовому id любой мог бы перебрать чужие записи и получить токен напоминаний.
+  if (
+    bookedId &&
+    /^\d+$/.test(bookedId) &&
+    /^[0-9a-f]{18}$/.test(bookedToken)
+  ) {
     const { rows } = await query<BookedAppointment>(
       `select id, client_name, service_name, starts_at, duration_min, price,
               client_token, client_chat_id
          from appointments
-        where id = $1 and cancelled_at is null`,
-      [Number(bookedId)],
+        where id = $1 and client_token = $2 and cancelled_at is null`,
+      [Number(bookedId), bookedToken],
     );
     booked = rows[0] ?? null;
   }
@@ -130,7 +138,7 @@ export default async function BookPage({
             <h1 className="font-display text-3xl" style={{ fontFamily: 'var(--font-playfair)' }}>
               Онлайн-запись
             </h1>
-            {bookedId ? (
+            {booked ? (
               <div className="mt-6 rounded-2xl border border-border bg-white px-4 py-3 text-sm">
                 <div className="mb-3 aspect-[4/3] w-full overflow-hidden rounded-xl md:hidden">
                   <iframe
@@ -178,7 +186,7 @@ export default async function BookPage({
                     </p>
                   </>
                 ) : null}
-                <BookingConversion appointmentId={bookedId} />
+                <BookingConversion appointmentId={booked.id} />
               </div>
             ) : null}
 

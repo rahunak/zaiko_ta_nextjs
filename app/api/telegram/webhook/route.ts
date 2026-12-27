@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { secureEqual } from '@/lib/secure-equal';
 import { query } from '@/lib/db';
 import {
   answerTelegramCallback,
@@ -161,6 +162,7 @@ type AppointmentRow = {
   starts_at: Date;
   duration_min: number;
   cancelled_at: Date | null;
+  client_chat_id: string | null;
 };
 
 const SITE = 'https://zaiko.by';
@@ -176,7 +178,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       { status: 503 },
     );
   }
-  if (request.headers.get('x-telegram-bot-api-secret-token') !== secret) {
+  const providedSecret = request.headers.get('x-telegram-bot-api-secret-token') ?? '';
+  if (!secureEqual(providedSecret, secret)) {
     return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
   }
 
@@ -224,7 +227,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const { rows } = await query<AppointmentRow>(
-    `select id, client_name, service_name, starts_at, duration_min, cancelled_at
+    `select id, client_name, service_name, starts_at, duration_min, cancelled_at, client_chat_id
        from appointments
       where client_token = $1`,
     [payload],
@@ -240,10 +243,25 @@ export async function POST(request: Request): Promise<NextResponse> {
     return answer('Эта запись отменена, напоминание не нужно. Записаться можно на сайте.');
   }
 
-  await query('update appointments set client_chat_id = $2 where id = $1', [
-    appointment.id,
-    chat,
-  ]);
+  // Токен уже привязан к другому чату: не перезаписываем и не раскрываем детали записи.
+  if (appointment.client_chat_id && appointment.client_chat_id !== chat) {
+    return answer(
+      'Напоминание для этой записи уже включено в другом чате. Если нужен новый чат — напишите мастеру.',
+    );
+  }
+
+  const { rowCount: bound } = await query(
+    `update appointments
+        set client_chat_id = $2
+      where id = $1 and (client_chat_id is null or client_chat_id = $2)`,
+    [appointment.id, chat],
+  );
+
+  if ((bound ?? 0) === 0) {
+    return answer(
+      'Напоминание для этой записи уже включено в другом чате. Если нужен новый чат — напишите мастеру.',
+    );
+  }
 
   const startsAt = new Date(appointment.starts_at);
 

@@ -5,6 +5,7 @@ import {
   consumeRateLimit,
   rateLimitKey,
 } from '@/lib/rate-limit/redis';
+import { clientKey, consumeMemoryRateLimit } from '@/lib/rate-limit';
 import {
   getAvailableDates,
   getAvailableSlots,
@@ -12,12 +13,16 @@ import {
 
 export async function GET(request: Request) {
   // Публичный и без токена: без лимита перебор дат грузит БД (находка 3 пентеста).
-  const decision = await consumeRateLimit(
+  // Redis общий на инстансы; при его недоступности — счётчик в памяти процесса.
+  const redisDecision = await consumeRateLimit(
     rateLimitKey('availability', clientIpFromHeaders(request.headers)),
     60,
     10 * 60_000,
   );
-  if (decision && !decision.allowed) {
+  const decision =
+    redisDecision ??
+    consumeMemoryRateLimit(clientKey(request.headers, 'availability'), 60, 10 * 60_000);
+  if (!decision.allowed) {
     return NextResponse.json(
       { error: 'rate_limited' },
       { status: 429, headers: { 'retry-after': String(decision.retryAfterSec) } },
@@ -35,7 +40,7 @@ export async function GET(request: Request) {
     .filter((v) => /^\d+$/.test(v))
     .map(Number);
 
-  if (ids.length === 0) {
+  if (ids.length === 0 || ids.length > 10) {
     return NextResponse.json({ error: 'invalid_service' }, { status: 400 });
   }
 

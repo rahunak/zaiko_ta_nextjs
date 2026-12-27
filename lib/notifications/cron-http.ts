@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { secureEqual } from '@/lib/secure-equal';
 import { syncDikidiOnTick } from '@/lib/dikidi/sync';
 import { runDispatch, normalizeSource } from '@/lib/notifications/reminders';
 import { readEnv } from '@/lib/telegram';
@@ -20,7 +21,7 @@ export async function handleCronDispatch(request: Request): Promise<NextResponse
     return NextResponse.json({ error: 'cron_secret_not_configured' }, { status: 503 });
   }
 
-  if (request.headers.get('authorization') !== `Bearer ${secret}`) {
+  if (!secureEqual(request.headers.get('authorization') ?? '', `Bearer ${secret}`)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
@@ -34,6 +35,7 @@ export async function handleCronDispatch(request: Request): Promise<NextResponse
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error('[cron] тик напоминаний упал:', message);
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    // Наружу — только код: текст ошибки БД/сети может раскрыть внутренности.
+    return NextResponse.json({ ok: false, error: 'dispatch_failed' }, { status: 500 });
   }
 }

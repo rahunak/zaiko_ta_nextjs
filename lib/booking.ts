@@ -42,6 +42,7 @@ export type CreateBookingExisting = {
   totalDuration: number;
   totalPrice: number;
   existing: true;
+  clientToken: string;
 };
 
 export type CreateBookingResult =
@@ -52,6 +53,7 @@ export type CreateBookingResult =
       totalDuration: number;
       totalPrice: number;
       existing?: false;
+      clientToken: string;
     }
   | CreateBookingExisting
   | { ok: false; reason: 'slot_unavailable' | 'invalid_service' };
@@ -87,14 +89,21 @@ async function dayAppointments(
 /** Запись, уже созданная по этому ключу идемпотентности (повтор запроса из модуля). */
 async function loadByExternalRef(
   externalRef: string,
-): Promise<{ id: number; service_name: string; duration_min: number; price: string } | null> {
+): Promise<{
+  id: number;
+  service_name: string;
+  duration_min: number;
+  price: string;
+  client_token: string | null;
+} | null> {
   const { rows } = await query<{
     id: string;
     service_name: string;
     duration_min: number;
     price: string;
+    client_token: string | null;
   }>(
-    `select id, service_name, duration_min, price::text, cancelled_at
+    `select id, service_name, duration_min, price::text, cancelled_at, client_token
        from appointments
       where external_ref = $1`,
     [externalRef],
@@ -107,6 +116,7 @@ async function loadByExternalRef(
         service_name: row.service_name,
         duration_min: row.duration_min,
         price: row.price,
+        client_token: row.client_token,
       }
     : null;
 }
@@ -133,6 +143,7 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
         totalDuration: existing.duration_min,
         totalPrice: Number(existing.price),
         existing: true,
+        clientToken: existing.client_token ?? '',
       };
     }
   }
@@ -225,7 +236,7 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
       );
     }
 
-    return { ok: true as const, id, services, totalDuration, totalPrice };
+    return { ok: true as const, id, services, totalDuration, totalPrice, clientToken };
     });
   } catch (error) {
     // Гонка двух одинаковых POST: второй ловит 23505 на external_ref и получает
@@ -240,6 +251,7 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
           totalDuration: existing.duration_min,
           totalPrice: Number(existing.price),
           existing: true,
+          clientToken: existing.client_token ?? '',
         };
       }
     }

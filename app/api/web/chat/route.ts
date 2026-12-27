@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { SESSION_COOKIE } from '@/lib/auth/session';
 
 /**
  * Прокси AI-чата (режим B, спека 2026-12-08).
@@ -33,6 +34,26 @@ function requestOrigin(request: Request): string {
   return request.headers.get('origin') ?? process.env.APP_URL ?? 'https://zaiko.by';
 }
 
+/**
+ * В модуль чата уходят только его cookie. Сессия админки (zaiko_admin_session)
+ * и любые служебные cookie сайта не должны покидать zaiko.by: виджет подключён
+ * и на страницах /admin, где эта cookie есть в запросе.
+ */
+function forwardableCookies(header: string | null): string {
+  if (!header) {
+    return '';
+  }
+
+  return header
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => {
+      const name = part.split('=')[0]?.trim() ?? '';
+      return name.length > 0 && name !== SESSION_COOKIE && !name.startsWith('zaiko_admin_');
+    })
+    .join('; ');
+}
+
 /** Первый хоп — адрес браузера, его и передаём модулю. */
 function clientIp(request: Request): string {
   const forwarded = request.headers.get('x-forwarded-for');
@@ -49,8 +70,9 @@ async function forward(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const isPost = request.method === 'POST';
 
+  const cookie = forwardableCookies(request.headers.get('cookie'));
   const headers: Record<string, string> = {
-    cookie: request.headers.get('cookie') ?? '',
+    ...(cookie ? { cookie } : {}),
     'user-agent': request.headers.get('user-agent') ?? '',
     origin: requestOrigin(request),
     'x-web-client-ip': clientIp(request),

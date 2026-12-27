@@ -14,6 +14,7 @@ import {
   consumeRateLimit,
   rateLimitKey,
 } from '@/lib/rate-limit/redis';
+import { clientKey, consumeMemoryRateLimit } from '@/lib/rate-limit';
 import { getAppSettings } from '@/lib/settings';
 import { withQuery } from '@/lib/url';
 
@@ -87,13 +88,18 @@ export async function bookAppointment(formData: FormData): Promise<void> {
   }
 
   // Лимит стоит после дешёвой валидации: опечатка в телефоне не сжигает попытку.
-  // Redis — общий на все инстансы; без него решение `null` и лимита нет (fail-open).
-  const rateLimit = await consumeRateLimit(
-    rateLimitKey('book', clientIpFromHeaders(await headers())),
+  // Redis — общий на все инстансы; без него работает счётчик в памяти процесса.
+  const requestHeaders = await headers();
+  const redisDecision = await consumeRateLimit(
+    rateLimitKey('book', clientIpFromHeaders(requestHeaders)),
     BOOK_LIMIT,
     BOOK_WINDOW_MS,
   );
-  if (rateLimit && !rateLimit.allowed) {
+  const limitDecision =
+    redisDecision ??
+    consumeMemoryRateLimit(clientKey(requestHeaders, 'book'), BOOK_LIMIT, BOOK_WINDOW_MS);
+
+  if (!limitDecision.allowed) {
     fail('rate_limited');
   }
 
@@ -114,7 +120,7 @@ export async function bookAppointment(formData: FormData): Promise<void> {
     fail(booking.reason);
   }
 
-  const { id: appointmentId, services: serviceRows } = booking;
+  const { id: appointmentId, services: serviceRows, clientToken } = booking;
   const { totalDuration, totalPrice } = booking;
   const serviceName = serviceRows.map((s) => s.name).join(' + ');
 
@@ -192,5 +198,5 @@ export async function bookAppointment(formData: FormData): Promise<void> {
   revalidatePath('/admin');
   revalidatePath('/admin/schedule');
 
-  redirectWith({ booked: String(appointmentId) });
+  redirectWith({ booked: String(appointmentId), token: clientToken });
 }

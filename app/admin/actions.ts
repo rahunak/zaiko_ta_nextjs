@@ -763,7 +763,7 @@ export async function decideAiBooking(formData: FormData): Promise<void> {
 
   const appointmentId = Number(String(formData.get('appointmentId') ?? ''));
   const decision = String(formData.get('decision') ?? '');
-  const backTo = String(formData.get('backTo') ?? '/admin/schedule');
+  const backTo = safeBackTo(String(formData.get('backTo') ?? ''), '/admin/schedule');
 
   if (!Number.isFinite(appointmentId) || appointmentId <= 0) {
     redirect(withQuery(backTo, { error: 'invalid_id' }));

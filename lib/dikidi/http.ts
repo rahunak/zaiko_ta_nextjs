@@ -203,6 +203,17 @@ async function perform(
 
   if (code !== null) {
     const detail = errorMessage(payload);
+
+    // error 1 «Недостаточно прав» DIKIDI отдаёт и на просроченную сессию,
+    // и на cookie без uac: считаем это поводом один раз перевойти.
+    if (code === '1' && detail && /недостаточно прав/i.test(detail)) {
+      return {
+        ok: false,
+        kind: 'auth',
+        message: `DIKIDI отклонил запрос (error is ${code}): ${detail}`,
+      };
+    }
+
     return failure(
       'failed',
       `DIKIDI отклонил запрос (error is ${code})${detail ? `: ${detail}` : ''}`,
@@ -220,10 +231,22 @@ async function post(
   options: { timeoutMs?: number } = {},
 ): Promise<DikidiHttpResult<unknown>> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const cookieHeader = await getDikidiCookieHeader();
+  let cookieHeader = await getDikidiCookieHeader();
 
   if (!cookieHeader) {
-    return failure('not_configured', NO_TOKEN);
+    // Cookies ещё нет (пустая таблица, только DIKIDI_LOGIN/PASSWORD) — входим.
+    const refreshed = await refreshDikidiToken(null);
+
+    if (!refreshed.ok) {
+      return failure('not_configured', `${NO_TOKEN} ${refreshed.message}`);
+    }
+
+    invalidateDikidiSessionCache();
+    cookieHeader = await getDikidiCookieHeader();
+
+    if (!cookieHeader) {
+      return failure('not_configured', NO_TOKEN);
+    }
   }
 
   let result = await perform(cookieHeader, path, body, company, timeoutMs);
@@ -253,7 +276,7 @@ async function post(
   return result.kind === 'auth'
     ? failure(
         'unauthorized',
-        'Сессия DIKIDI истекла: DIKIDI снова перенаправил на вход. Обновите DIKIDI_TOKEN или DIKIDI_LOGIN/DIKIDI_PASSWORD.',
+        `${result.message}. Повторный вход не помог — обновите DIKIDI_TOKEN или DIKIDI_LOGIN/DIKIDI_PASSWORD.`,
       )
     : (result as DikidiHttpResult<unknown>);
 }

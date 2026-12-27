@@ -80,45 +80,59 @@ function cookieHeaderFromJar(jar: Map<string, string>): string {
   return [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
 }
 
-/**
- * Прогревает сессию: GET главной страницы кабинета с token, чтобы DIKIDI выдал
- * остальные cookies (cookie_name, uac, cid, lang). Возвращает полный cookie-заголовок.
- */
-async function warmupCookies(token: string): Promise<string> {
+function parseCookieHeader(header: string): Map<string, string> {
   const jar = new Map<string, string>();
+
+  for (const part of header.split(';')) {
+    const separator = part.indexOf('=');
+    if (separator <= 0) continue;
+
+    const name = part.slice(0, separator).trim();
+    const value = part.slice(separator + 1).trim();
+    if (name && value) jar.set(name, value);
+  }
+
+  return jar;
+}
+
+function hasCookie(header: string | null | undefined, name: string): boolean {
+  return Boolean(header && parseCookieHeader(header).has(name));
+}
+
+const companyId = () => process.env.DIKIDI_COMPANY_ID || '1784388';
+
+/**
+ * Прогревает сессию: GET страницы журнала с token, чтобы DIKIDI выдал
+ * остальные cookies (cookie_name, uac, cid, lang). Возвращает полный cookie-заголовок.
+ *
+ * Именно страница журнала ставит cookie `uac`: без неё AJAX-журнал отвечает
+ * `error 1` «Недостаточно прав для выполнения операции».
+ */
+async function warmupCookies(
+  token: string,
+  existingCookies?: string | null,
+): Promise<string> {
+  const jar = existingCookies ? parseCookieHeader(existingCookies) : new Map<string, string>();
   jar.set('token', token);
   const base = baseUrl();
 
   try {
-    const response = await fetch(`${base}/`, {
-      headers: {
-        accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'user-agent': USER_AGENT,
-        cookie: `token=${token}`,
+    const response = await fetch(
+      `${base}/ru/owner/journal/?company=${encodeURIComponent(companyId())}`,
+      {
+        headers: {
+          accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'user-agent': USER_AGENT,
+          cookie: cookieHeaderFromJar(jar),
+        },
+        redirect: 'follow',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15_000),
       },
-      redirect: 'follow',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
-    });
+    );
     storeCookiesFromResponse(jar, response);
   } catch {
-    // Игнорируем: ниже вернём хотя бы token.
-  }
-
-  try {
-    const response = await fetch(`${base}/ru/owner/`, {
-      headers: {
-        accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'user-agent': USER_AGENT,
-        cookie: cookieHeaderFromJar(jar),
-      },
-      redirect: 'follow',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
-    });
-    storeCookiesFromResponse(jar, response);
-  } catch {
-    // Игнорируем.
+    // Игнорируем: ниже вернём хотя бы token и уже известные cookies.
   }
 
   return cookieHeaderFromJar(jar);
@@ -158,8 +172,11 @@ async function getDikidiSession(): Promise<{ token: string | null; cookieHeader:
     const storedCookies = rows[0]?.cookies?.trim();
 
     if (storedToken) {
-      const cookieHeader = storedCookies || (await warmupCookies(storedToken));
-      if (!storedCookies) {
+      const cookieHeader =
+        storedCookies && hasCookie(storedCookies, 'uac')
+          ? storedCookies
+          : await warmupCookies(storedToken, storedCookies);
+      if (cookieHeader !== storedCookies) {
         // Сохраняем прогретые cookies, чтобы не греть каждый раз.
         await saveDikidiSession(storedToken, cookieHeader, 'db');
       }
@@ -186,7 +203,10 @@ async function getDikidiSession(): Promise<{ token: string | null; cookieHeader:
   // 2. Переменные окружения.
   if (fromEnv) {
     const envCookies = ENV_COOKIES();
-    const cookieHeader = envCookies || (await warmupCookies(fromEnv));
+    const cookieHeader =
+      envCookies && hasCookie(envCookies, 'uac')
+        ? envCookies
+        : await warmupCookies(fromEnv, envCookies);
     cache(fromEnv, cookieHeader, 'env');
     return { token: fromEnv, cookieHeader };
   }
@@ -247,7 +267,9 @@ export async function refreshDikidiToken(
   const login = await loginToDikidi();
 
   if (login.ok) {
-    await saveDikidiSession(login.token, login.cookies, 'login');
+    // Вход даёт token, но не uac — прогреваем страницу журнала до сохранения.
+    const cookies = await warmupCookies(login.token, login.cookies);
+    await saveDikidiSession(login.token, cookies, 'login');
     invalidateDikidiSessionCache();
     return { ok: true, token: login.token };
   }
@@ -255,7 +277,10 @@ export async function refreshDikidiToken(
   const fromEnv = ENV_TOKEN();
   if (fromEnv && fromEnv !== previous) {
     const envCookies = ENV_COOKIES();
-    const cookies = envCookies || (await warmupCookies(fromEnv));
+    const cookies =
+      envCookies && hasCookie(envCookies, 'uac')
+        ? envCookies
+        : await warmupCookies(fromEnv, envCookies);
     await saveDikidiSession(fromEnv, cookies, 'manual');
     invalidateDikidiSessionCache();
     return { ok: true, token: fromEnv };

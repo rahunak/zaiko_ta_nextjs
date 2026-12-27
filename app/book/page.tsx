@@ -54,12 +54,6 @@ type BookSearchParams = {
   booked?: string;
   token?: string;
   error?: string;
-  name?: string;
-  phone?: string;
-  comment?: string;
-  services?: string;
-  date?: string;
-  time?: string;
 };
 
 /** Параметр может прийти массивом (`?error=a&error=b`) — берём первое значение. */
@@ -190,21 +184,7 @@ export default async function BookPage({
               </div>
             ) : null}
 
-            <BookingForm
-              services={services}
-              initial={{
-                errorCode,
-                errorMessage,
-                name: one(params.name),
-                phone: one(params.phone),
-                comment: one(params.comment),
-                serviceIds: one(params.services)
-                  .split(',')
-                  .filter((id) => /^\d+$/.test(id)),
-                date: one(params.date),
-                time: one(params.time),
-              }}
-            />
+            <BookingForm services={services} initial={{ errorCode, errorMessage }} />
           </div>
         </div>
       </div>

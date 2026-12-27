@@ -90,6 +90,12 @@ function SubmitButton({ disabled }: { disabled: boolean }) {
 type BookingInitial = {
   errorCode: string | null;
   errorMessage: string | null;
+};
+
+/** Черновик формы живёт только в sessionStorage текущего таба. */
+const DRAFT_KEY = 'zaiko_book_draft';
+
+type BookingDraft = {
   name: string;
   phone: string;
   comment: string;
@@ -98,6 +104,26 @@ type BookingInitial = {
   time: string;
 };
 
+function readDraft(): BookingDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as Partial<BookingDraft>;
+    return {
+      name: typeof data.name === 'string' ? data.name : '',
+      phone: typeof data.phone === 'string' ? data.phone : '',
+      comment: typeof data.comment === 'string' ? data.comment : '',
+      serviceIds: Array.isArray(data.serviceIds)
+        ? data.serviceIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      date: typeof data.date === 'string' ? data.date : '',
+      time: typeof data.time === 'string' ? data.time : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function BookingForm({
   services,
   initial,
@@ -105,38 +131,66 @@ export default function BookingForm({
   services: Service[];
   initial?: BookingInitial;
 }) {
-  const restoredIds = (initial?.serviceIds ?? []).filter((id) =>
-    services.some((s) => s.id === id),
-  );
-  // Ошибки формы приходят с сервера редиректом: возвращаем человека на ту сцену,
-  // где он ошибся, а не на пустой выбор услуг. Только битые услуги — на сцену 1.
+  // Ошибки формы приходят с сервера редиректом только с кодом; введённые поля
+  // восстанавливаются из sessionStorage, чтобы ПДн не попадали в URL.
   const [scene, setScene] = useState<1 | 2>(
     initial?.errorCode && initial.errorCode !== 'invalid_service' ? 2 : 1,
   );
   const [selectedIds, setSelectedIds] = useState<string[]>(
-    restoredIds.length ? restoredIds : services.length ? [services[0].id] : [],
+    services.length ? [services[0].id] : [],
   );
   const [availability, setAvailability] = useState<DateAvailability[]>([]);
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedTime, setSelectedTime] = useState('');
   const [loadingAvailability, setLoadingAvailability] = useState(false);
   const [expandedHour, setExpandedHour] = useState<string | null>(null);
-  const [clientName, setClientName] = useState(initial?.name ?? '');
-  const [clientPhone, setClientPhone] = useState(initial?.phone ?? '');
-  const [comment, setComment] = useState(initial?.comment ?? '');
+  const [clientName, setClientName] = useState('');
+  const [clientPhone, setClientPhone] = useState('');
+  const [comment, setComment] = useState('');
+  const [draftReady, setDraftReady] = useState(!initial?.errorCode);
 
   // Восстановить выбранный слот после ошибки нужно один раз — при следующей
   // загрузке списка (смена услуг) выбор уже сбрасывается на ближайший день.
-  const restoreSlotRef = useRef(
-    initial?.date && initial?.time ? { date: initial.date, time: initial.time } : null,
-  );
+  const restoreSlotRef = useRef<{ date: string; time: string } | null>(null);
 
   const dateScrollRef = useRef<HTMLDivElement>(null);
   const calendarInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (!initial?.errorCode) {
+      try {
+        window.sessionStorage.removeItem(DRAFT_KEY);
+      } catch {
+        // Storage может быть недоступен в приватном режиме — форма работает и без него.
+      }
+      return;
+    }
+
+    const draft = readDraft();
+    try {
+      window.sessionStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // См. выше.
+    }
+
+    if (draft) {
+      const validIds = draft.serviceIds.filter((id) => services.some((s) => s.id === id));
+      if (validIds.length > 0) setSelectedIds(validIds);
+      setClientName(draft.name);
+      setClientPhone(draft.phone);
+      setComment(draft.comment);
+      if (draft.date && draft.time) {
+        restoreSlotRef.current = { date: draft.date, time: draft.time };
+      }
+    }
+
+    setDraftReady(true);
+  }, [initial?.errorCode, services]);
+
   // Один запрос загружает свободное время сразу на 45 дней: переключение дня
   // не ходит на сервер и не показывает спиннер.
   useEffect(() => {
+    if (!draftReady) return;
     if (selectedIds.length === 0) {
       setAvailability([]);
       setSelectedDate('');
@@ -186,7 +240,7 @@ export default function BookingForm({
     return () => {
       cancelled = true;
     };
-  }, [selectedIds.join(',')]);
+  }, [selectedIds.join(','), draftReady]);
 
   const toggleService = (id: string) => {
     setSelectedIds((prev) =>
@@ -234,8 +288,26 @@ export default function BookingForm({
     }
   };
 
+  const handleSubmit = () => {
+    try {
+      window.sessionStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({
+          name: clientName,
+          phone: clientPhone,
+          comment,
+          serviceIds: selectedIds,
+          date: selectedDate,
+          time: selectedTime,
+        } satisfies BookingDraft),
+      );
+    } catch {
+      // Storage недоступен — ошибка формы просто не восстановит поля.
+    }
+  };
+
   return (
-    <form action={bookAppointment} className="mt-2">
+    <form action={bookAppointment} className="mt-2" onSubmit={handleSubmit}>
       <input type="hidden" name="serviceIds" value={selectedIds.join(',')} />
       <input type="hidden" name="date" value={selectedDate} />
       <input type="hidden" name="time" value={selectedTime} />

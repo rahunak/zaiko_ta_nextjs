@@ -27,6 +27,8 @@ const ACTION_ERRORS: Record<string, string> = {
   invalid_id: 'Некорректный номер записи.',
   invalid_dikidi: 'Некорректный номер записи DIKIDI — действие отменено.',
   invalid_datetime: 'Не удалось разобрать время записи из DIKIDI.',
+  dikidi_not_found: 'Запись не найдена в журнале DIKIDI. Обновите расписание и попробуйте снова.',
+  dikidi_unavailable: 'Журнал DIKIDI недоступен — не удалось проверить запись. Попробуйте позже.',
   not_found: 'Запись не найдена или уже отменена.',
   dikidi_already_cancelled:
     'Эта запись уже отменена в админке — повторно открыть её нельзя. Отмените её в DIKIDI напрямую.',
@@ -445,21 +447,7 @@ export default async function SchedulePage({
                             className="flex-1 basis-[calc(50%-0.25rem)] sm:flex-none sm:basis-auto"
                           >
                             <input type="hidden" name="dikidiId" value={entry.dikidiId} />
-                            <input type="hidden" name="clientName" value={entry.clientName} />
-                            <input type="hidden" name="clientPhone" value={entry.clientPhone} />
-                            <input
-                              type="hidden"
-                              name="serviceName"
-                              value={entry.services[0] ?? ''}
-                            />
                             <input type="hidden" name="startsAtIso" value={entry.startsAtIso} />
-                            <input
-                              type="hidden"
-                              name="durationMin"
-                              value={String(entry.durationMin)}
-                            />
-                            <input type="hidden" name="price" value={String(entry.price)} />
-                            <input type="hidden" name="comment" value={entry.comment} />
                             <input type="hidden" name="backTo" value={backTo} />
                             <button
                               type="submit"

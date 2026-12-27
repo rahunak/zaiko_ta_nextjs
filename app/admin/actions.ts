@@ -11,12 +11,12 @@ import {
   requireUser,
   revokeAllSessions,
 } from '@/lib/auth/session';
-import { query } from '@/lib/db';
-import { hasTimeConflict } from '@/lib/availability';
+import { query, withTransaction } from '@/lib/db';
 import { checkDikidiSlot } from '@/lib/dikidi/availability';
 import { syncDikidiOnLogin } from '@/lib/dikidi/sync';
 import { removeDikidiRecord, sendAppointmentToDikidi } from '@/lib/dikidi/send';
-import { belarusDateKey, toBelarusDate } from '@/lib/dikidi/time';
+import { fetchDikidiSchedule } from '@/lib/dikidi/source';
+import { addDays, belarusDateKey, toBelarusDate } from '@/lib/dikidi/time';
 import { resetReminder, runDispatch } from '@/lib/notifications/reminders';
 import { withQuery } from '@/lib/url';
 import {
@@ -183,50 +183,58 @@ export async function createAppointment(formData: FormData): Promise<void> {
   const primaryServiceId = Number(serviceRows[0].id);
   const primaryDikidiServiceId = serviceRows[0].dikidi_service_id;
 
-  // Ручная запись тоже не должна вставать на занятое время: раньше проверка была
-  // только в /book, и мастер мог молча создать две записи на один слот.
-  const slotConflict = await hasTimeConflict(
-    belarusDateKey(startsAt),
-    new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Minsk',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(startsAt),
-    totalDuration,
-  );
+  // Ручная запись тоже не должна вставать на занятое время: проверка и вставка
+  // в одной транзакции под локом на дату — как в /book, без гонки двух админов.
+  const endAt = new Date(startsAt.getTime() + totalDuration * 60_000);
+  const appointmentId = await withTransaction(async (client) => {
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+      `zaiko-booking:${date}`,
+    ]);
 
-  if (slotConflict) {
-    redirect('/admin/new?error=slot_conflict');
-  }
-
-  const { rows: inserted } = await query<{ id: string }>(
-    `insert into appointments
-       (client_name, client_phone, service_id, service_name, starts_at,
-        duration_min, price, comment, source, sync_status, created_by)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, 'admin', 'local', $9)
-     returning id`,
-    [
-      clientName,
-      clientPhone,
-      primaryServiceId,
-      serviceName,
-      startsAt,
-      totalDuration,
-      totalPrice,
-      comment,
-      user.id,
-    ],
-  );
-
-  const appointmentId = Number(inserted[0].id);
-
-  for (const s of serviceRows) {
-    await query(
-      `insert into appointment_services (appointment_id, service_id, service_name, price, duration_min)
-       values ($1, $2, $3, $4, $5)`,
-      [appointmentId, Number(s.id), s.name, Number(s.price), s.duration_min],
+    const { rows: conflicts } = await client.query(
+      `select 1 from appointments
+        where cancelled_at is null
+          and starts_at < $2
+          and starts_at + (duration_min * interval '1 minute') > $1
+        limit 1`,
+      [startsAt, endAt],
     );
+    if (conflicts.length > 0) return null;
+
+    const { rows: inserted } = await client.query<{ id: string }>(
+      `insert into appointments
+         (client_name, client_phone, service_id, service_name, starts_at,
+          duration_min, price, comment, source, sync_status, created_by)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, 'admin', 'local', $9)
+       returning id`,
+      [
+        clientName,
+        clientPhone,
+        primaryServiceId,
+        serviceName,
+        startsAt,
+        totalDuration,
+        totalPrice,
+        comment,
+        user.id,
+      ],
+    );
+
+    const id = Number(inserted[0].id);
+
+    for (const s of serviceRows) {
+      await client.query(
+        `insert into appointment_services (appointment_id, service_id, service_name, price, duration_min)
+         values ($1, $2, $3, $4, $5)`,
+        [id, Number(s.id), s.name, Number(s.price), s.duration_min],
+      );
+    }
+
+    return id;
+  });
+
+  if (appointmentId === null) {
+    redirect('/admin/new?error=slot_conflict');
   }
 
   // Сохраняем выбор пользователя: дублировать ли запись в DIKIDI.
@@ -426,22 +434,43 @@ export async function claimDikidiAppointment(formData: FormData): Promise<void> 
 
   const backTo = safeBackTo(String(formData.get('backTo') ?? ''), '/admin/schedule');
   const dikidiId = String(formData.get('dikidiId') ?? '').trim();
-  const clientName = String(formData.get('clientName') ?? '').trim().slice(0, 80);
-  const clientPhone = String(formData.get('clientPhone') ?? '').trim().slice(0, 30);
-  const serviceName = String(formData.get('serviceName') ?? '').trim().slice(0, 120);
   const startsAtIso = String(formData.get('startsAtIso') ?? '').trim();
-  const comment = String(formData.get('comment') ?? '').trim().slice(0, 500);
-  const durationMin = Number(formData.get('durationMin') ?? 0);
-  const price = Number(formData.get('price') ?? 0);
 
   if (!DIKIDI_ID_PATTERN.test(dikidiId)) {
     redirect(withQuery(backTo, { error: 'invalid_dikidi' }));
   }
 
-  const startsAt = new Date(startsAtIso);
+  // Скрытые поля формы не доверенные: дата из формы — только подсказка, где
+  // искать запись в журнале DIKIDI. Имя, телефон, услуга и время берутся из журнала.
+  const hintStart = new Date(startsAtIso);
+  if (Number.isNaN(hintStart.getTime())) {
+    redirect(withQuery(backTo, { error: 'invalid_datetime' }));
+  }
+
+  const hintDate = belarusDateKey(hintStart);
+  const journal = await fetchDikidiSchedule(
+    addDays(hintDate, -1),
+    addDays(hintDate, 1),
+    { fresh: true },
+  );
+  const entry = journal.ok
+    ? journal.entries.find((item) => item.dikidiId === dikidiId)
+    : undefined;
+
+  if (!entry) {
+    redirect(withQuery(backTo, { error: journal.ok ? 'dikidi_not_found' : 'dikidi_unavailable' }));
+  }
+
+  const clientName = entry.clientName.trim().slice(0, 80);
+  const clientPhone = entry.clientPhone.trim().slice(0, 30);
+  const serviceName = (entry.services[0] ?? '').trim().slice(0, 120);
+  const comment = entry.comment.trim().slice(0, 500);
+  const startsAt = new Date(entry.startsAtIso);
   if (Number.isNaN(startsAt.getTime())) {
     redirect(withQuery(backTo, { error: 'invalid_datetime' }));
   }
+  const durationMin = entry.durationMin;
+  const price = entry.price;
 
   const { rows: existingRows } = await query<{ id: string; cancelled_at: Date | null }>(
     'select id, cancelled_at from appointments where dikidi_id = $1',
@@ -654,39 +683,62 @@ export async function updateAppointment(formData: FormData): Promise<void> {
     redirect('/admin/new?error=not_found');
   }
 
-  await query(
-    `update appointments
-        set client_name = $2,
-            client_phone = $3,
-            service_id = $4,
-            service_name = $5,
-            starts_at = $6,
-            duration_min = $7,
-            price = $8,
-            comment = $9,
-            updated_at = now()
-      where id = $1`,
-    [
-      id,
-      clientName,
-      clientPhone,
-      primaryServiceId,
-      serviceName,
-      startsAt,
-      totalDuration,
-      totalPrice,
-      comment,
-    ],
-  );
+  const endAt = new Date(startsAt.getTime() + totalDuration * 60_000);
+  const updated = await withTransaction(async (client) => {
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+      `zaiko-booking:${date}`,
+    ]);
 
-  // Обновляем детализацию услуг.
-  await query(`delete from appointment_services where appointment_id = $1`, [id]);
-  for (const s of serviceRows) {
-    await query(
-      `insert into appointment_services (appointment_id, service_id, service_name, price, duration_min)
-       values ($1, $2, $3, $4, $5)`,
-      [id, Number(s.id), s.name, Number(s.price), s.duration_min],
+    const { rows: conflicts } = await client.query(
+      `select 1 from appointments
+        where id <> $3 and cancelled_at is null
+          and starts_at < $2
+          and starts_at + (duration_min * interval '1 minute') > $1
+        limit 1`,
+      [startsAt, endAt, id],
     );
+    if (conflicts.length > 0) return false;
+
+    await client.query(
+      `update appointments
+          set client_name = $2,
+              client_phone = $3,
+              service_id = $4,
+              service_name = $5,
+              starts_at = $6,
+              duration_min = $7,
+              price = $8,
+              comment = $9,
+              updated_at = now()
+        where id = $1`,
+      [
+        id,
+        clientName,
+        clientPhone,
+        primaryServiceId,
+        serviceName,
+        startsAt,
+        totalDuration,
+        totalPrice,
+        comment,
+      ],
+    );
+
+    // Обновляем детализацию услуг в той же транзакции.
+    await client.query(`delete from appointment_services where appointment_id = $1`, [id]);
+    for (const s of serviceRows) {
+      await client.query(
+        `insert into appointment_services (appointment_id, service_id, service_name, price, duration_min)
+         values ($1, $2, $3, $4, $5)`,
+        [id, Number(s.id), s.name, Number(s.price), s.duration_min],
+      );
+    }
+
+    return true;
+  });
+
+  if (!updated) {
+    redirect(`${editPath}?error=slot_conflict`);
   }
 
   if (!syncToDikidi) {

@@ -51,20 +51,11 @@ export async function bookAppointment(formData: FormData): Promise<void> {
   const time = String(formData.get('time') ?? '').trim();
   const comment = String(formData.get('comment') ?? '').trim();
 
-  // Значения возвращаем в URL: после ошибки клиент попадает обратно на сцену 2
-  // с выбранными услугами, датой, временем и заполненными полями.
+  // В URL уходит только код ошибки. Введённые ПДн (имя, телефон, комментарий)
+  // форма хранит в sessionStorage этого таба и восстанавливает после редиректа.
   // Тип объявлен явно: так TypeScript понимает, что после `fail(...)` код недостижим,
   // и сужает `startsAt` до Date.
-  const fail: (error: string) => never = (error) =>
-    redirectWith({
-      error,
-      name: clientName || undefined,
-      phone: clientPhone || undefined,
-      comment: comment || undefined,
-      services: serviceIds.join(',') || undefined,
-      date: date || undefined,
-      time: time || undefined,
-    });
+  const fail: (error: string) => never = (error) => redirectWith({ error });
 
   if (clientName.length < 2 || clientName.length > 80) {
     fail('invalid_name');

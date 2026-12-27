@@ -33,6 +33,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_phone: 'Телефон в формате +375 XX XXX-XX-XX.',
   invalid_service: 'Выберите услугу из списка.',
   invalid_datetime: 'Укажите дату и время записи.',
+  slot_conflict: 'На это время уже есть запись. Выберите другое время.',
   comment_too_long: 'Комментарий длиннее 500 символов.',
 };
 

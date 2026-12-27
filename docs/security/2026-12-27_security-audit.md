@@ -13,12 +13,12 @@
 | F3 | High | `/api/web/chat` отправляет все cookie (включая `zaiko_admin_session`) во внешний AI-модуль | исправлено 2026-12-27 |
 | F4 | Medium | `/book` и `/api/availability` остаются без лимита при отсутствии/падении Redis; fallback в памяти не реализован | исправлено 2026-12-27 (проверить `REDIS_URL` в проде) |
 | F5 | Medium | ПДн (имя, телефон, комментарий) попадают в URL при ошибке формы `/book` | исправлено 2026-12-27: черновик в `sessionStorage` |
-| F6 | Medium | CSP в режиме Report-Only и с `unsafe-inline`/`unsafe-eval` | открыто (перенос из прошлого аудита) |
+| F6 | Medium | CSP в режиме Report-Only и с `unsafe-inline`/`unsafe-eval` | исправлено 2026-12-27 (`style-src 'unsafe-inline'` остаётся) |
 | F7 | Low | Сравнение секретов cron/webhook через `!==`, текст внутренней ошибки в ответе cron | исправлено 2026-12-27 |
 | F8 | Low | `backTo` в `decideAiBooking` не проходит `safeBackTo` | исправлено 2026-12-27 |
 | F9 | Low | `RATE_LIMIT_SALT` по умолчанию `'zaiko'` | исправлено 2026-12-27 |
 | F10 | Low | Гонки/слоты при ручной правке записи в админке, доверие скрытым полям DIKIDI-формы | исправлено 2026-12-27 |
-| F11 | Low | Токен и cookies DIKIDI лежат в `dikidi_auth` в открытом виде | принятый риск |
+| F11 | Low | Токен и cookies DIKIDI лежат в `dikidi_auth` в открытом виде | исправлено 2026-12-27: AES-256-GCM |
 
 Проверено инструментами: `bun audit`, `pnpm audit --prod`, `semgrep --config=auto`, `semgrep --config=p/owasp-top-ten`, `graft map/ask/grep/callers`, `git ls-files`, ручной просмотр файлов.
 
@@ -119,6 +119,8 @@
 
 **Рекомендация:** вынести nonce, убрать `unsafe-eval`, добавить `upgrade-insecure-requests`, перевести в `Content-Security-Policy` (не Report-Only) после проверки. `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` уже заданы.
 
+**Сделано 2026-12-27:** добавлен `proxy.ts`: на каждый запрос генерируется одноразовый nonce, заголовок `Content-Security-Policy` теперь боевой (не Report-Only), `script-src` — `'self' 'nonce-…' 'strict-dynamic'` без `unsafe-inline`/`unsafe-eval` в production (в dev `unsafe-eval` остаётся для React). Nonce передаётся во все inline-скрипты и JSON-LD (`lib/csp.ts`), включая `app/layout.tsx`, `/book`, главную, блог и гео-лендинги. В CSP добавлены домены аналитики (GA4, Метрика), виджета чата и `fonts.googleapis.com`/`fonts.gstatic.com` для `character.html`; inline-скрипты `character.html` разрешены по sha256-хешам. `style-src 'unsafe-inline'` остаётся из-за style-атрибутов компонентов. Все HTML-страницы стали динамическими (nonce-требование Next.js), статическими остались только `robots.txt` и `sitemap.xml`. Проверено: `tsc`, `bun run build`, заголовки и nonce в HTML на `/`, `/book`, `/admin/login`, headless Chrome — 0 CSP-нарушений на этих страницах.
+
 ---
 
 ## F7. Сравнение секретов и текст ошибки cron
@@ -183,6 +185,8 @@
 **Риск:** доступ к БД (или утечка дампа Supabase) даёт доступ к кабинету DIKIDI и ПДн клиентов. Это уже отмечено в спеке DIKIDI как принятый компромисс. RLS на таблице включён (`db/schema.sql:268`), но приложение ходит под пользователем БД, который RLS обходит.
 
 **Рекомендация:** ограничить права роли БД, не выводить таблицу в клиентские дашборды, ротировать токен при подозрении, по возможности шифровать `token`/`cookies` на стороне приложения.
+
+**Сделано 2026-12-27:** добавлен `lib/dikidi/secrets.ts` — AES-256-GCM с префиксом `enc:v1:`; `saveDikidiSession` шифрует `token` и `cookies`, чтение понимает и зашифрованные, и старые открытые значения. Старая строка `dikidi_auth` перезаписывается в зашифрованном виде при первом чтении/сохранении. Ключ — `DIKIDI_ENCRYPTION_KEY`, при его отсутствии выводится из серверного секрета (`AI_ADMIN_TOKEN`, `BOOKING_API_TOKEN`, `CRON_SECRET`, `TELEGRAM_CLIENT_WEBHOOK_SECRET` или `DATABASE_URL`); в production без ключа сохранение сессии падает. `.env.example` и комментарий в `db/schema.sql` обновлены. Круговой тест шифрования/дешифрования и чтения старого формата прошёл.
 
 ---
 

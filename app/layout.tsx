@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Script from "next/script";
+import { getCspNonce } from "@/lib/csp";
 import { Inter, Playfair_Display } from "next/font/google";
 import YandexMetrika from "@/components/YandexMetrika";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
@@ -73,8 +74,9 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
   const isProduction = process.env.NODE_ENV === 'production';
+  const nonce = await getCspNonce();
 
   return (
     <html
@@ -107,6 +109,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           data-accent="#8B4A63"
           data-label="Спросить AI-администратора"
           strategy="afterInteractive"
+          nonce={nonce}
         />
       </body>
     </html>

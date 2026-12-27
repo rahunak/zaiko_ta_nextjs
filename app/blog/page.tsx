@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { articles } from "@/lib/blog";
+import { getCspNonce } from "@/lib/csp";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://zaiko.by"),
@@ -40,11 +41,12 @@ const itemListData = {
   })),
 }
 
-export default function Blog() {
+export default async function Blog() {
+  const nonce = await getCspNonce();
   return (
     <div className="min-h-screen" style={{ backgroundColor: "#FAF6F2", color: "#1A1618" }}>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbData) }} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListData) }} />
+      <script type="application/ld+json" nonce={nonce} dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbData) }} />
+      <script type="application/ld+json" nonce={nonce} dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListData) }} />
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-16">
         <Link href="/" className="text-sm hover:underline" style={{ color: "#C9956A" }}>

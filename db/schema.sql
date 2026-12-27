@@ -118,7 +118,8 @@ alter table appointments add constraint appointments_source_check
 create table if not exists dikidi_auth (
   id smallint primary key check (id = 1),
   token text not null,
-  -- полный cookie-заголовок кабинета (token + cookie_name + uac + cid + lang и др.)
+  -- full cookie header of the cabinet (token + cookie_name + uac + cid + lang etc.);
+  -- token and cookies are encrypted by the app (AES-256-GCM, lib/dikidi/secrets.ts)
   cookies text,
   -- login: получен автологином; manual: вписан вручную/из env
   source text not null default 'login',

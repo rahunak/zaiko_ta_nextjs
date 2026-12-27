@@ -14,6 +14,12 @@
  */
 import { query } from '@/lib/db';
 import { loginToDikidi } from '@/lib/dikidi/login';
+import {
+  canEncryptDikidiSecrets,
+  decryptDikidiSecret,
+  encryptDikidiSecret,
+  isEncryptedDikidiSecret,
+} from '@/lib/dikidi/secrets';
 
 const CACHE_MS = 60_000;
 const ENV_TOKEN = () => (process.env.DIKIDI_TOKEN || '').trim();
@@ -168,15 +174,22 @@ async function getDikidiSession(): Promise<{ token: string | null; cookieHeader:
     const { rows } = await query<{ token: string; cookies: string | null }>(
       'select token, cookies from dikidi_auth where id = 1',
     );
-    const storedToken = rows[0]?.token?.trim();
-    const storedCookies = rows[0]?.cookies?.trim();
+    const rawToken = rows[0]?.token ?? '';
+    const rawCookies = rows[0]?.cookies ?? null;
+    const storedToken = rawToken ? decryptDikidiSecret(rawToken).trim() : '';
+    const storedCookies = rawCookies ? decryptDikidiSecret(rawCookies).trim() : null;
+    // Старые строки лежат открытым текстом — перезаписываем их в зашифрованном виде.
+    const needsMigration =
+      canEncryptDikidiSecrets() &&
+      ((rawToken.length > 0 && !isEncryptedDikidiSecret(rawToken)) ||
+        (rawCookies !== null && rawCookies.length > 0 && !isEncryptedDikidiSecret(rawCookies)));
 
     if (storedToken) {
       const cookieHeader =
         storedCookies && hasCookie(storedCookies, 'uac')
           ? storedCookies
           : await warmupCookies(storedToken, storedCookies);
-      if (cookieHeader !== storedCookies) {
+      if (cookieHeader !== storedCookies || needsMigration) {
         // Сохраняем прогретые cookies, чтобы не греть каждый раз.
         await saveDikidiSession(storedToken, cookieHeader, 'db');
       }
@@ -189,7 +202,8 @@ async function getDikidiSession(): Promise<{ token: string | null; cookieHeader:
       const { rows } = await query<{ token: string }>(
         'select token from dikidi_auth where id = 1',
       );
-      const storedToken = rows[0]?.token?.trim();
+      const rawToken = rows[0]?.token ?? '';
+      const storedToken = rawToken ? decryptDikidiSecret(rawToken).trim() : '';
       if (storedToken) {
         const cookieHeader = await warmupCookies(storedToken);
         cache(storedToken, cookieHeader, 'db');
@@ -227,13 +241,16 @@ export async function saveDikidiSession(
 ): Promise<void> {
   cache(token, cookies, 'db');
 
+  const encryptedToken = encryptDikidiSecret(token);
+  const encryptedCookies = cookies ? encryptDikidiSecret(cookies) : null;
+
   try {
     await query(
       `insert into dikidi_auth (id, token, cookies, source, updated_at)
        values (1, $1, $2, $3, now())
        on conflict (id) do update
           set token = excluded.token, cookies = excluded.cookies, source = excluded.source, updated_at = now()`,
-      [token, cookies, source],
+      [encryptedToken, encryptedCookies, source],
     );
   } catch {
     // Колонки cookies может не быть (старая схема) — сохраняем только token.
@@ -243,7 +260,7 @@ export async function saveDikidiSession(
          values (1, $1, $2, now())
          on conflict (id) do update
             set token = excluded.token, source = excluded.source, updated_at = now()`,
-        [token, source],
+        [encryptedToken, source],
       );
     } catch {
       // Без таблицы токен останется только в памяти процесса.

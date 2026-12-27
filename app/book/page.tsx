@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { query } from '@/lib/db';
 import { belarusLongDate, belarusTime } from '@/lib/dikidi/time';
 import { botUsername } from '@/lib/telegram';
+import { getCspNonce } from '@/lib/csp';
 import BookingForm from '@/components/BookingForm';
 import BookingConversion from '@/components/BookingConversion';
 import Script from 'next/script';
@@ -67,6 +68,7 @@ export default async function BookPage({
   searchParams: Promise<BookSearchParams>;
 }) {
   const params = await searchParams;
+  const nonce = await getCspNonce();
   const { rows: services } = await query<ServiceRow>(
     `select id, name, price, duration_min
        from services
@@ -191,6 +193,7 @@ export default async function BookPage({
 
       <Script
         strategy="afterInteractive"
+        nonce={nonce}
         dangerouslySetInnerHTML={{
           __html: `(function(){
             var iframe=null;

@@ -1,9 +1,11 @@
 import Script from "next/script"
+import { getCspNonce } from "@/lib/csp"
 import HomeClient from "@/components/HomeClient"
 import { reviews, faqs } from "@/lib/data"
 import { getSiteServices } from "@/lib/site-services"
 
 export default async function Home() {
+  const nonce = await getCspNonce()
   // Услуги и цены — из БД (единый источник с /book), тексты карточек — из lib/data.ts.
   const services = await getSiteServices()
 
@@ -127,18 +129,21 @@ export default async function Home() {
       {/* LocalBusiness Schema.org JSON-LD */}
       <script
         type="application/ld+json"
+        nonce={nonce}
         dangerouslySetInnerHTML={{ __html: JSON.stringify(localBusinessData) }}
       />
 
       {/* FAQ Schema.org JSON-LD */}
       <script
         type="application/ld+json"
+        nonce={nonce}
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqData) }}
       />
 
       {/* Breadcrumb Schema.org JSON-LD */}
       <script
         type="application/ld+json"
+        nonce={nonce}
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbData) }}
       />
 
@@ -146,6 +151,7 @@ export default async function Home() {
 
       <Script
         strategy="afterInteractive"
+        nonce={nonce}
         dangerouslySetInnerHTML={{
           __html: `(function(){
             var iframe=null;

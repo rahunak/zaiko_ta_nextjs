@@ -333,7 +333,7 @@ describe.skipIf(!HAS_LOCAL_DB)('шлюз записи zaiko.by', () => {
       expect(await countByRef(unknownRef)).toBe(0);
     });
 
-    it('запись раньше min_lead_hours — 409, даже если слот свободен', async () => {
+    it('запись раньше min_lead_minutes — 409, даже если слот свободен', async () => {
       const tooSoonRef = 'ai-77777777-7777-4777-8777-777777777777';
       const today = todayBelarus();
 
@@ -344,7 +344,7 @@ describe.skipIf(!HAS_LOCAL_DB)('шлюз записи zaiko.by', () => {
               set is_working = true, work_start = '00:00', work_end = '23:59'`,
         [today],
       );
-      await admin.query('update app_settings set min_lead_hours = 100 where id = 1');
+      await admin.query('update app_settings set min_lead_minutes = 6000 where id = 1');
 
       try {
         const { status } = await postBooking(
@@ -354,7 +354,7 @@ describe.skipIf(!HAS_LOCAL_DB)('шлюз записи zaiko.by', () => {
         expect(status).toBe(409);
         expect(await countByRef(tooSoonRef)).toBe(0);
       } finally {
-        await admin.query('update app_settings set min_lead_hours = 2 where id = 1');
+        await admin.query('update app_settings set min_lead_minutes = 120 where id = 1');
         await admin.query('delete from master_schedule_overrides where date = $1', [today]);
       }
     });

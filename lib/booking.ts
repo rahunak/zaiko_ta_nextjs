@@ -185,11 +185,11 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
 
     const busy = [...(await dayAppointments(client, input.date)), ...dikidiBusy];
     // Тот же расчёт, что отдаёт /api/availability: буфер между процедурами
-    // и «не раньше чем через N часов».
+    // и «не раньше чем через N минут».
     const slots = filterByLeadTime(
       generateSlots(window, totalDuration, busy, settings.buffer_min),
       input.date,
-      settings.min_lead_hours * 60,
+      settings.min_lead_minutes,
     );
     if (!slots.includes(input.time)) {
       return { ok: false as const, reason: 'slot_unavailable' as const };

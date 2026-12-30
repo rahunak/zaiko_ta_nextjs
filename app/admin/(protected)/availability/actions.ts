@@ -168,22 +168,22 @@ export async function saveBookSyncSetting(formData: FormData): Promise<void> {
 
   const enabled = formData.get('bookSyncDikidi') === 'on';
 
-  // Лимиты онлайн-записи: за сколько часов она ещё открыта и буфер между процедурами.
-  const minLeadHours = Math.min(
-    Math.max(Number(formData.get('minLeadHours') ?? 2) || 0, 0),
-    72,
+  // Лимиты онлайн-записи: за сколько минут она ещё открыта (0–4320) и буфер между процедурами.
+  const minLeadMinutes = Math.min(
+    Math.max(Math.trunc(Number(formData.get('minLeadMinutes') ?? 120)) || 0, 0),
+    4320,
   );
   const bufferMin = Math.min(Math.max(Number(formData.get('bufferMin') ?? 10) || 0, 0), 60);
 
   await query(
-    `insert into app_settings (id, book_sync_dikidi, min_lead_hours, buffer_min, updated_at)
+    `insert into app_settings (id, book_sync_dikidi, min_lead_minutes, buffer_min, updated_at)
      values (1, $1, $2, $3, now())
      on conflict (id) do update set
        book_sync_dikidi = excluded.book_sync_dikidi,
-       min_lead_hours = excluded.min_lead_hours,
+       min_lead_minutes = excluded.min_lead_minutes,
        buffer_min = excluded.buffer_min,
        updated_at = now()`,
-    [enabled, minLeadHours, bufferMin],
+    [enabled, minLeadMinutes, bufferMin],
   );
 
   revalidatePath('/admin/availability');

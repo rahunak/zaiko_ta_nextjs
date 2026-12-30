@@ -289,20 +289,20 @@ function nowMinsk(): { dateKey: string; minutes: number } {
 }
 
 /**
- * Отбрасывает слоты, до которых осталось меньше лимита (настройка «минимум часов
+ * Отбрасывает слоты, до которых осталось меньше лимита (настройка «минимум минут
  * до записи»). Касается только сегодняшнего дня — остальные дни открыты целиком.
+ * Уже прошедшие слоты сегодня убираются всегда, даже при лимите 0 («без ограничения»):
+ * 0 снимает только запас на дорогу, но не открывает время в прошлом.
  */
 export function filterByLeadTime(
   slots: string[],
   dateKey: string,
   leadMinutes: number,
 ): string[] {
-  if (leadMinutes <= 0) return slots;
-
   const current = nowMinsk();
   if (dateKey !== current.dateKey) return slots;
 
-  const threshold = current.minutes + leadMinutes;
+  const threshold = current.minutes + Math.max(0, leadMinutes);
   return slots.filter((slot) => {
     const minutes = parseMinutes(slot);
     return minutes !== null && minutes >= threshold;
@@ -324,7 +324,7 @@ export async function getAvailableSlots(
   const busy = [...appointments, ...(dikidiByDate.get(dateKey) ?? [])];
   const slots = generateSlots(window, durationMin, busy, settings.buffer_min);
 
-  return filterByLeadTime(slots, dateKey, settings.min_lead_hours * 60);
+  return filterByLeadTime(slots, dateKey, settings.min_lead_minutes);
 }
 
 export type DateAvailability = {
@@ -358,7 +358,7 @@ export async function getAvailableDates(
   const def = await getDefaultSchedule();
   const overrides = await getOverridesInRange(today, addDays(today, days - 1));
   const settings = await getAppSettings();
-  const leadMinutes = settings.min_lead_hours * 60;
+  const leadMinutes = settings.min_lead_minutes;
   const dikidiByDate = await getDikidiBusyByDate(today, addDays(today, days - 1));
 
   for (let i = 0; i < days; i++) {
@@ -385,7 +385,7 @@ export async function getAvailableDates(
  * Свободные слоты за диапазон дат [fromKey, toKey] одним проходом.
  *
  * Нужен AI-администратору: он спрашивает неделю сразу, а не по дню. Расчёт тот же,
- * что у /book и createBooking — generateSlots + buffer_min + min_lead_hours, — поэтому
+ * что у /book и createBooking — generateSlots + buffer_min + min_lead_minutes, — поэтому
  * «показанный слот» и «слот, который примет запись» не могут разойтись.
  */
 export async function getSlotsInRange(
@@ -396,7 +396,7 @@ export async function getSlotsInRange(
   const def = await getDefaultSchedule();
   const overrides = await getOverridesInRange(fromKey, toKey);
   const settings = await getAppSettings();
-  const leadMinutes = settings.min_lead_hours * 60;
+  const leadMinutes = settings.min_lead_minutes;
 
   const rangeStart = toBelarusDate(fromKey, '00:00');
   const rangeEnd = toBelarusDate(addDays(toKey, 1), '00:00');

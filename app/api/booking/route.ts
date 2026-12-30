@@ -35,7 +35,7 @@ async function loadAppointment(id: number): Promise<AppointmentResponse | null> 
  * POST /api/booking — создание записи внешним интегратором.
  *
  * Создаёт запись тем же `createBooking`, что и /book: транзакция, advisory-lock на
- * дату, буфер и min_lead_hours. `externalRef` — ключ идемпотентности: повтор после
+ * дату, буфер и min_lead_minutes. `externalRef` — ключ идемпотентности: повтор после
  * таймаута возвращает 200 с существующей записью, второй строки не появляется.
  */
 export async function POST(request: Request): Promise<NextResponse> {

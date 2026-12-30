@@ -341,18 +341,18 @@ export default async function AvailabilityPage({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block text-sm">
-              <span className="mb-1 block font-medium">Минимум часов до записи</span>
+              <span className="mb-1 block font-medium">Минимум минут до записи</span>
               <input
                 type="number"
-                name="minLeadHours"
+                name="minLeadMinutes"
                 min={0}
-                max={72}
+                max={4320}
                 step={1}
-                defaultValue={settings.min_lead_hours}
+                defaultValue={settings.min_lead_minutes}
                 className="w-full rounded-lg border border-border bg-white px-3 py-2"
               />
               <span className="mt-1 block text-xs text-muted">
-                Слоты раньше этого срока не показываются клиентам. 0 — без ограничения.
+                Слоты раньше этого срока не показываются клиентам: например 15, 20 или 30 минут. 0 — без запаса по времени; уже прошедшие слоты сегодня всё равно скрыты.
               </span>
             </label>
 

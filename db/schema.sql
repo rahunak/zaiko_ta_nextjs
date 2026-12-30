@@ -57,9 +57,14 @@ create table if not exists app_settings (
 insert into app_settings (id) values (1)
   on conflict (id) do nothing;
 
--- Настройки онлайн-записи: за сколько часов запись ещё открыта (0 — без ограничения)
+-- Настройки онлайн-записи: за сколько минут запись ещё открыта (0 — без запаса)
 -- и буфер между процедурами на уборку/подготовку.
+-- min_lead_hours — старая колонка в часах, оставлена только для переноса значений.
 alter table app_settings add column if not exists min_lead_hours integer not null default 2;
+alter table app_settings add column if not exists min_lead_minutes integer;
+update app_settings set min_lead_minutes = min_lead_hours * 60 where min_lead_minutes is null;
+alter table app_settings alter column min_lead_minutes set default 120;
+alter table app_settings alter column min_lead_minutes set not null;
 alter table app_settings add column if not exists buffer_min integer not null default 10;
 
 create table if not exists appointments (

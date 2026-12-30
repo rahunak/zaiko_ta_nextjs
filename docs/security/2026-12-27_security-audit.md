@@ -238,3 +238,26 @@
 - Авторизация под реальным админом, e2e-сценарии и нагрузочные тесты.
 - Внешний модуль `JTBD_llm_module` (отдельный репозиторий) — только граница интеграции со стороны сайта.
 - Проверка эксплуатацией CVE Next.js на стенде.
+
+---
+
+## Повторная проверка прода после деплоя (2026-12-27)
+
+Проверка снаружи, без входа в админку и без создания записей.
+
+| Что проверялось | Как | Результат |
+|---|---|---|
+| Доступность страниц | `curl` на `/`, `/book`, `/admin/login`, `/blog`, 3 гео-лендинга, `/robots.txt`, `/sitemap.xml` | все `200`, размеры в норме |
+| CSP на проде | заголовок `content-security-policy` на `/`, `/book`, `/admin/login` | `script-src 'self' 'nonce-…' 'strict-dynamic'`, без `unsafe-inline` и `unsafe-eval`; nonce в CSP и в `link`-preload совпадает; хеши `character.html` на месте |
+| Nonce у всех скриптов | парсинг HTML: 22/15/14 `<script>`, все с `nonce` | без nonce: `0` |
+| CSP в реальном браузере | headless Chrome на `/`, `/book`, `/admin/login` | 0 сообщений о нарушении CSP; `character.html` загрузился (хеши работают) |
+| Security-заголовки | `curl -I` | HSTS, `nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy`, `private, no-cache, no-store` |
+| Гард cron | `POST /api/cron/reminders`, `/api/cron/dispatch` без секрета | `401 {"error":"unauthorized"}` (раньше был generic-500; теперь без утечки деталей) |
+| Гард Telegram-вебхука | `POST /api/telegram/webhook` без секрета | `401 {"ok":false,"error":"unauthorized"}` |
+| Лимит услуг `/api/availability` | 11 услуг vs 1 услуга | `400 invalid_service`; 1 услуга — `200` с живыми слотами (прод-БД и DIKIDI доступны) |
+| `/book?booked=123` без token | `curl` | `200`, деталей брони нет (только форма и её placeholder телефона) |
+| `/book?booked=123&token=000…` (неверный token) | `curl` | `200`, деталей брони нет |
+| `/book?error=invalid` | `curl` | `200`, в URL только код ошибки, ПДн в HTML нет |
+| `/api/web/chat` с поддельной `zaiko_admin_session` | `curl` | `400 invalid_text` (виджет ожидает другое поле), 500 нет; фильтрация cookie — по коду, снаружи не видна |
+
+Не проверено снаружи: шифрование `dikidi_auth` в прод-БД (нужен доступ к БД), реальные `REDIS_URL`, `RATE_LIMIT_SALT`, `DIKIDI_ENCRYPTION_KEY` и наличие переменных в Vercel, работа под реальным админом, загрузка GA4/Метрики/чата на проде, живой submit `/book` и Telegram-вебхук с реальным секретом.
